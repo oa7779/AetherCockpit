@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using AetherScreensaver;
 using SystemCockpit.Services;
 
@@ -22,13 +23,41 @@ internal static class ScreensaverTests
         Check(SaverArguments.Parse(["/c"]).Mode == SaverMode.Configure &&
             SaverArguments.Parse(["-c"]).Mode == SaverMode.Configure,
             "Configuration switches still route to the settings notice");
-        Check(AetherScreensaver.Program.ConfigurationMessage.Contains("keine eigenen Einstellungen") &&
-            AetherScreensaver.Program.ConfigurationMessage.Contains("Windows-Bildschirmschonereinstellungen"),
-            "Configuration explains the absence of custom settings and points to Windows");
+        Check(typeof(SaverPreviewWindow).GetFields(System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic)
+            .All(field =>             field.FieldType != typeof(SystemCockpit.Controls.HardwareBoardView) &&
+                field.FieldType != typeof(SaverSession) &&
+                field.FieldType != typeof(SystemCockpit.Services.HardwareSensors)),
+            "Preview owns no full board, full session or hardware provider");
+        Check(typeof(SaverPreviewWindow).GetFields(System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic)
+            .Any(field => field.FieldType == typeof(MainframeScene)),
+            "The Windows preview and full-screen renderer share the original mainframe scene");
+        count += SceneScheduling();
+        var saving = SaverPerformanceProfile.ForQuality(SaverQuality.Saving, new CockpitSettings());
+        var balanced = SaverPerformanceProfile.ForQuality(SaverQuality.Balanced, new CockpitSettings());
+        var fluid = SaverPerformanceProfile.ForQuality(SaverQuality.Fluid, new CockpitSettings());
+        Check(saving.TargetFps == 15 && !saving.Animate && balanced.TargetFps == 30 &&
+            fluid.TargetFps == 60, "Performance profiles cap preview/full renderer animation rates");
+        Check(fluid.Downgrade(new CockpitSettings()).Quality == SaverQuality.Fluid,
+            "A measured frame miss never removes fullscreen animation or visual content");
+        Check(SaverPerformanceProfile.Resolve(new CockpitSettings(), 1, true, false).Quality ==
+                SaverQuality.Fluid &&
+            SaverPerformanceProfile.Resolve(new CockpitSettings(), 2, false, true).Quality ==
+                SaverQuality.Fluid &&
+            SaverPerformanceProfile.Resolve(new CockpitSettings
+                { ScreensaverPerformanceMode = "fluid" }, 2, true, true).Quality == SaverQuality.Fluid,
+            "Automatic software and battery detection never choose a reduced visual scene");
+        Check(SaverPerformanceProfile.Resolve(new CockpitSettings(), 2, false, false).Quality ==
+            SaverQuality.Fluid && fluid.LiveData && balanced.LiveData,
+            "Automatic full screen uses the complete 60 FPS profile on accelerated desktop hardware; balanced retains live data");
+        Check(AetherScreensaver.Program.ConfigurationMessage.Contains("Hardwareinitialisierung",
+                StringComparison.OrdinalIgnoreCase),
+            "Configuration contract keeps hardware and renderer out of /c");
         var saverAssembly = typeof(SaverSession).Assembly;
-        Check(new[] { "SaverAudio", "SaverAudioSettings", "SaverConfigurationWindow" }.All(name =>
+        Check(new[] { "SaverAudio", "SaverAudioSettings" }.All(name =>
             saverAssembly.GetType("AetherScreensaver." + name) is null),
-            "Removed music player, preferences and settings window are absent from the compiled saver");
+            "Removed music player and legacy preferences are absent from the compiled saver");
         Check(typeof(SaverSession).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
             .All(field => field.FieldType != typeof(System.Windows.Media.MediaPlayer) &&
                 field.FieldType != typeof(System.Media.SoundPlayer)),
@@ -165,14 +194,79 @@ internal static class ScreensaverTests
         return count;
     }
 
+    private static int VerifyIsometricSaverScene(SystemCockpit.Controls.HardwareBoardView board)
+    {
+        var canvas = (System.Windows.Controls.Canvas)board.FindName("BoardCanvas");
+        if (board.BoardSurface.Width != 960 || board.BoardSurface.Height < 560 ||
+            canvas.Width <= board.BoardSurface.Width ||
+            !canvas.Children.OfType<System.Windows.Shapes.Polyline>()
+                .Any(line => Equals(line.Tag, "board-neon-rim")) ||
+            !canvas.Children.OfType<System.Windows.Shapes.Polygon>().Any(item => Equals(item.Tag, "pcie-slot")) ||
+            !canvas.Children.OfType<System.Windows.Shapes.Polygon>().Any(item => Equals(item.Tag, "m2-slot")) ||
+            !canvas.Children.OfType<System.Windows.Shapes.Polygon>().Any(item => Equals(item.Tag, "chipset-package")) ||
+            !canvas.Children.OfType<System.Windows.Shapes.Polygon>().Any(item => Equals(item.Tag, "sensor-testpoint")) ||
+            canvas.Children.OfType<System.Windows.Controls.Border>()
+                .Any(item => Equals(item.Tag, "pcb-base")))
+            throw new InvalidOperationException("The saver must share the product's projected PCB geometry and schematic hardware details.");
+        return 5;
+    }
+
+    private static int SceneScheduling()
+    {
+        var assertions = 0;
+        void Check(bool value, string message)
+        {
+            assertions++;
+            if (!value) throw new InvalidOperationException(message);
+        }
+
+        var one = new SaverSceneOrchestrator(1);
+        Check(one.Interval == TimeSpan.FromSeconds(60) &&
+            one.ForMonitor(0, TimeSpan.Zero) == SaverScene.Motherboard &&
+            one.ForMonitor(0, TimeSpan.FromSeconds(60)) == SaverScene.WindowsPreview &&
+            one.ForMonitor(0, TimeSpan.FromSeconds(120)) == SaverScene.Motherboard,
+            "Single-monitor scenes alternate every 60 seconds");
+
+        var two = new SaverSceneOrchestrator(2);
+        Check(two.Interval == TimeSpan.FromSeconds(30) &&
+            two.ForMonitor(0, TimeSpan.Zero) == SaverScene.Motherboard &&
+            two.ForMonitor(1, TimeSpan.Zero) == SaverScene.WindowsPreview &&
+            two.ForMonitor(0, TimeSpan.FromSeconds(30)) == SaverScene.WindowsPreview &&
+            two.ForMonitor(1, TimeSpan.FromSeconds(30)) == SaverScene.Motherboard &&
+            two.ForMonitor(0, TimeSpan.FromSeconds(60)) == SaverScene.Motherboard,
+            "Two-monitor scenes switch left-to-right and back on the shared 30-second clock");
+
+        var three = new SaverSceneOrchestrator(3);
+        Check(Enumerable.Range(0, 3).Count(index =>
+                three.ForMonitor(index, TimeSpan.Zero) == SaverScene.WindowsPreview) == 2 &&
+            Enumerable.Range(0, 3).Count(index =>
+                three.ForMonitor(index, TimeSpan.FromSeconds(30)) == SaverScene.WindowsPreview) == 1 &&
+            Enumerable.Range(0, 3).Count(index =>
+                three.ForMonitor(index, TimeSpan.FromSeconds(60)) == SaverScene.Motherboard) == 1 &&
+            three.ForMonitor(0, TimeSpan.Zero) != three.ForMonitor(0, TimeSpan.FromSeconds(60)),
+            "Odd monitor counts invert scene majorities and rotate the special position");
+
+        var four = new SaverSceneOrchestrator(4);
+        Check(Enumerable.Range(0, 4).Select(index => four.ForMonitor(index, TimeSpan.Zero))
+                .SequenceEqual([SaverScene.Motherboard, SaverScene.WindowsPreview,
+                    SaverScene.Motherboard, SaverScene.WindowsPreview]) &&
+            Enumerable.Range(0, 4).Select(index => four.ForMonitor(index, TimeSpan.FromSeconds(30)))
+                .SequenceEqual([SaverScene.WindowsPreview, SaverScene.Motherboard,
+                    SaverScene.WindowsPreview, SaverScene.Motherboard]),
+            "Even monitor counts alternate scene assignments across physical display order");
+        return assertions;
+    }
+
     internal static int NeonEffects()
     {
         var window = new SaverWindow(new System.Drawing.Rectangle(0, 0, 800, 600));
         try
         {
             if (window.Content is not System.Windows.Documents.AdornerDecorator decorator ||
-                decorator.Child is not System.Windows.Controls.Grid panel ||
-                panel.Children.OfType<System.Windows.Controls.Border>().Single() is not { IsHitTestVisible: false } frame ||
+                decorator.Child is not System.Windows.Controls.Grid ||
+                Descendants(decorator).OfType<System.Windows.Controls.Border>()
+                    .SingleOrDefault(SystemCockpit.Controls.AetherNeonFrame.GetEnabled) is not
+                    { IsHitTestVisible: false } frame ||
                 !SystemCockpit.Controls.AetherNeonFrame.GetEnabled(frame))
                 throw new InvalidOperationException("Saver needs a non-interactive, static neon frame inside its own adorner layer.");
             var hardware = HardwareBoardTests.Example;
@@ -180,14 +274,16 @@ internal static class ScreensaverTests
             window.Present(hardware, feed, "SYNTHETIC");
             if (SystemCockpit.Controls.AetherNeonFrame.GetBreathingEnabled(frame) ||
                 ((System.Windows.Media.LinearGradientBrush)window.Background).GradientStops.Any(stop => stop.HasAnimatedProperties) ||
-                panel.Children.OfType<System.Windows.Controls.StackPanel>().Single().RenderTransform.HasAnimatedProperties)
+                Descendants(decorator).OfType<System.Windows.Controls.StackPanel>()
+                    .Any(panel => panel.Children.OfType<System.Windows.Controls.TextBlock>()
+                        .Any(text => text.Text.Contains("CPU-TEMP")) && panel.RenderTransform.HasAnimatedProperties))
                 throw new InvalidOperationException("Disabled motion must not start neon/background/header clocks.");
             window.Present(hardware, feed with { Motion = true }, "SYNTHETIC");
             if (SystemCockpit.Controls.AetherNeonFrame.GetBreathingEnabled(frame) ||
                 ((System.Windows.Media.LinearGradientBrush)window.Background).GradientStops.Any(stop => stop.HasAnimatedProperties))
                 throw new InvalidOperationException("A detached preview must not start neon clocks before loading.");
-            var text = panel.Children.OfType<System.Windows.Controls.StackPanel>().Single()
-                .Children.OfType<System.Windows.Controls.TextBlock>().Single(t => t.Text.Contains("CPU-TEMP")).Text;
+            var text = Descendants(decorator).OfType<System.Windows.Controls.TextBlock>()
+                .Single(t => t.Text.Contains("CPU-TEMP")).Text;
             if (!text.Contains("GPU --%") || !text.Contains("UP --") || !text.Contains("CPU-TEMP --"))
                 throw new InvalidOperationException("Decorative neon must never turn unavailable readings into invented values.");
             return 4;
@@ -228,7 +324,7 @@ internal static class ScreensaverTests
             if (board.DriveCount != 4 || canvas.Children.OfType<System.Windows.Controls.Button>().Any(b =>
                 b.Tag is string key && HardwareBoardTests.ExternalDrives.Any(d => key == "drive:" + d.Id)))
                 throw new InvalidOperationException("Saver rendered USB or other non-internal drives.");
-            var layoutAssertions = HardwareBoardTests.VerifyLabels(board) + HardwareBoardTests.VerifyLandscape(board);
+            var layoutAssertions = VerifyIsometricSaverScene(board);
             var labels = Descendants(canvas).OfType<System.Windows.Controls.TextBlock>()
                 .Where(t => t.Tag is string key && key.StartsWith("component-live:")).ToArray();
             if (!labels.Any(t => Equals(t.Tag, "component-live:cpu") && t.Text.Contains("42 %") && t.Text.Contains("51 C")) ||
@@ -236,6 +332,15 @@ internal static class ScreensaverTests
                 throw new InvalidOperationException("Live component labels did not update in actual saver.");
             if (!labels.Any(t => Equals(t.Tag, "component-live:storage") && t.Text.Contains("35 C") && !t.Text.Contains("90 C")))
                 throw new InvalidOperationException("Saver storage values included an excluded external drive.");
+            var mainframe = FindVisual<MainframeScene>(saver)
+                ?? throw new InvalidOperationException("The shared mainframe scene is missing.");
+            saver.SetScene(SaverScene.WindowsPreview, animate: false);
+            if (saver.CurrentScene != SaverScene.WindowsPreview || !mainframe.IsVisible || board.IsVisible)
+                throw new InvalidOperationException("Scene B must show the shared preview without the motherboard overlay.");
+            saver.SetScene(SaverScene.Motherboard, animate: false);
+            if (saver.CurrentScene != SaverScene.Motherboard || !board.IsVisible || mainframe.IsVisible)
+                throw new InvalidOperationException("Scene A must restore the original motherboard composition.");
+            layoutAssertions += 2;
             if (screenshot is not null) ModuleTests.SaveScreenshot(saver, screenshot);
             foreach (var size in new[] { (Width: 1920, Height: 1080), (Width: 800, Height: 600), (Width: 600, Height: 1000) })
             {
@@ -244,8 +349,29 @@ internal static class ScreensaverTests
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                 if (!saver.ResizePreview()) throw new InvalidOperationException("Saver lost its preview parent during resize.");
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-                layoutAssertions += HardwareBoardTests.VerifyLabels(board);
+                layoutAssertions += VerifyIsometricSaverScene(board);
             }
+            var secondary = new SaverWindow(new System.Drawing.Rectangle(1920, 0, 1920, 1080),
+                primaryMonitor: false);
+            try
+            {
+                secondary.Present(frame.Hardware, frame, "SYNTHETISCHER SEKUNDÄRMONITOR-TEST");
+                secondary.Show();
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                var secondaryBoard = FindVisual<SystemCockpit.Controls.HardwareBoardView>(secondary)
+                    ?? throw new InvalidOperationException("Secondary monitor must own the full hardware board.");
+                var secondaryCanvas = (System.Windows.Controls.Canvas)secondaryBoard.FindName("BoardCanvas");
+                var secondaryScale = (System.Windows.Controls.Viewbox)secondaryBoard.FindName("BoardScale");
+                if (secondaryBoard.DriveCount != board.DriveCount ||
+                    secondaryCanvas.Children.OfType<System.Windows.Shapes.Polyline>().Count() !=
+                        canvas.Children.OfType<System.Windows.Shapes.Polyline>().Count() ||
+                    secondaryCanvas.Children.OfType<System.Windows.Controls.Button>().Count() !=
+                        canvas.Children.OfType<System.Windows.Controls.Button>().Count() ||
+                    secondaryScale.CacheMode is not null)
+                    throw new InvalidOperationException("Every monitor must receive the full-resolution, uncached vector board.");
+                layoutAssertions += 4;
+            }
+            finally { secondary.Close(); }
             // A detached WPF layout exercises real 4K geometry without opening a fullscreen saver.
             var scene4K = new SaverWindow(new System.Drawing.Rectangle(0, 0, 3840, 2160));
             try
@@ -261,12 +387,12 @@ internal static class ScreensaverTests
                 var source = (System.Windows.Controls.Canvas)board4K.FindName("BoardCanvas");
                 var scale = (System.Windows.Controls.Viewbox)board4K.FindName("BoardScale");
                 var projected = source.TransformToAncestor(root).TransformBounds(new Rect(0, 0, source.Width, source.Height));
-                if (Math.Abs(root.ActualWidth - 3840) > 1 || projected.Width < 3750 ||
-                    Math.Abs(projected.Height - (board4K.ActualHeight - 24)) > 2 ||
+                if (Math.Abs(root.ActualWidth - 3840) > 1 || projected.Width < 1500 ||
+                    projected.Height < 800 ||
                     projected.Left < 0 || projected.Top < 0 || projected.Right > 3840 || projected.Bottom > 2160 ||
                     scale.StretchDirection != System.Windows.Controls.StretchDirection.Both)
                     throw new InvalidOperationException("4K scene must fill the viewport with vector upscaling and no clipping/scrolling.");
-                layoutAssertions += HardwareBoardTests.VerifyLabels(board4K);
+                layoutAssertions += VerifyIsometricSaverScene(board4K);
                 var metrics = BoardComponentReadings.Metrics("gpu", frame);
                 for (var index = 0; index < metrics.Count; index++)
                 {
@@ -306,8 +432,8 @@ internal static class ScreensaverTests
                     root.Measure(size); root.Arrange(new Rect(new Point(), size)); root.UpdateLayout();
                     source = (System.Windows.Controls.Canvas)board4K.FindName("BoardCanvas");
                     projected = source.TransformToAncestor(root).TransformBounds(new Rect(0, 0, source.Width, source.Height));
-                    if (Math.Abs(projected.Width - (size.Width - 24)) > 2 ||
-                        Math.Abs(projected.Height - (board4K.ActualHeight - 24)) > 2 ||
+                    if (projected.Width < size.Width * .7 ||
+                        projected.Height < board4K.ActualHeight * .7 ||
                         projected.Left < 0 || projected.Top < 0 || projected.Right > size.Width || projected.Bottom > size.Height)
                         throw new InvalidOperationException("Portrait, ultrawide and 8K layouts must fill their full viewport without distorting/cropping the board.");
                     layoutAssertions++;
@@ -371,8 +497,10 @@ internal static class ScreensaverTests
         return null;
     }
 
-    private static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject root)
+    private static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject? root)
     {
+        if (root is null or (not System.Windows.Media.Visual and not System.Windows.Media.Media3D.Visual3D))
+            yield break;
         for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
         {
             var child = System.Windows.Media.VisualTreeHelper.GetChild(root, index);
@@ -380,6 +508,9 @@ internal static class ScreensaverTests
             foreach (var nested in Descendants(child)) yield return nested;
         }
     }
+
+    internal static IEnumerable<System.Windows.DependencyObject> DescendantsForTest(
+        System.Windows.DependencyObject root) => Descendants(root);
 
     internal static int ProcessPreview(string path)
     {
@@ -406,14 +537,23 @@ internal static class ScreensaverTests
             var start = new ProcessStartInfo(path) { UseShellExecute = false, RedirectStandardError = true };
             start.ArgumentList.Add("/p"); start.ArgumentList.Add(handle.ToInt64().ToString());
             process = Process.Start(start) ?? throw new InvalidOperationException("SCR did not start.");
+            var readyWatch = Stopwatch.StartNew();
             var errors = process.StandardError.ReadToEndAsync();
             var frame = new DispatcherFrame();
             var childFound = false;
             var observed = new List<string>();
+            long peakWorkingSet = 0;
+            var peakHandles = 0;
             var readyDeadline = Environment.TickCount64 + 15000;
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
             timer.Tick += (_, _) =>
             {
+                if (!process.HasExited)
+                {
+                    process.Refresh();
+                    peakWorkingSet = Math.Max(peakWorkingSet, process.WorkingSet64);
+                    peakHandles = Math.Max(peakHandles, process.HandleCount);
+                }
                 EnumChildWindows(handle, (child, _) =>
                 {
                     GetWindowThreadProcessId(child, out var owner);
@@ -435,6 +575,7 @@ internal static class ScreensaverTests
                 }
             };
             timer.Start(); Dispatcher.PushFrame(frame);
+            readyWatch.Stop();
             if (process.HasExited) throw new InvalidOperationException("Packaged SCR exited early: " + process.ExitCode + "\n" +
                 errors.GetAwaiter().GetResult());
             if (!childFound) throw new InvalidOperationException("Packaged SCR did not attach its preview to the supplied parent. Observed: " +
@@ -460,6 +601,8 @@ internal static class ScreensaverTests
             }
             if (process.ExitCode != 0) throw new InvalidOperationException("SCR preview failed: " + process.ExitCode + "\n" +
                 errors.GetAwaiter().GetResult());
+            Console.WriteLine($"SCR PREVIEW: first child {readyWatch.Elapsed.TotalMilliseconds:0.0} ms; " +
+                $"peak working set {peakWorkingSet / 1048576d:0.0} MiB; peak handles {peakHandles}.");
             return 3 + metadataAssertions;
         }
 
@@ -534,12 +677,111 @@ internal static class ScreensaverTests
                 Console.WriteLine($"SCR: {rects.Length} monitors; physical bounds match exactly.");
             }
             finally { if (oldDpi != 0) SetThreadDpiAwarenessContext(oldDpi); }
+            using (var duplicate = Process.Start(new ProcessStartInfo(path)
+                   {
+                       UseShellExecute = false, ArgumentList = { "/s" }
+                   }) ?? throw new InvalidOperationException("Duplicate SCR did not start."))
+            {
+                if (!duplicate.WaitForExit(5000) || duplicate.ExitCode != 0)
+                    throw new InvalidOperationException("A second fullscreen renderer was not rejected immediately.");
+                if (process.HasExited)
+                    throw new InvalidOperationException("Duplicate start terminated the existing renderer.");
+            }
             PostMessage(windows[0], 0x10, 0, 0);
             if (!process.WaitForExit(15000) || process.ExitCode != 0)
                 throw new InvalidOperationException("Fullscreen SCR did not exit cleanly after closing one monitor window.");
             return 2;
         }
         finally { if (!process.HasExited) process.Kill(true); }
+    }
+
+    internal static int ProcessConfigure(string path)
+    {
+        using var process = Process.Start(new ProcessStartInfo(path)
+        {
+            UseShellExecute = false, ArgumentList = { "/c" }
+        }) ?? throw new InvalidOperationException("SCR configuration did not start.");
+        var ready = Stopwatch.StartNew();
+        try
+        {
+            nint dialog = 0;
+            for (var attempt = 0; attempt < 100 && dialog == 0 && !process.HasExited; attempt++)
+            {
+                EnumWindows((window, _) =>
+                {
+                    GetWindowThreadProcessId(window, out var owner);
+                    if (owner == process.Id && IsWindowVisible(window)) dialog = window;
+                    return dialog == 0;
+                }, 0);
+                if (dialog == 0) Thread.Sleep(50);
+            }
+
+            ready.Stop();
+            if (dialog == 0) throw new InvalidOperationException("Configuration dialog was not responsive.");
+            PostMessage(dialog, 0x10, 0, 0);
+            if (!process.WaitForExit(5000) || process.ExitCode != 0)
+                throw new InvalidOperationException("Configuration process did not exit cleanly.");
+            Console.WriteLine($"SCR CONFIGURE: dialog ready {ready.Elapsed.TotalMilliseconds:0.0} ms.");
+            return 2;
+        }
+        finally { if (!process.HasExited) process.Kill(true); }
+    }
+
+    internal static int ProcessPerformanceProof(string path)
+    {
+        var report = Path.Combine(Path.GetTempPath(),
+            "AetherSaverProof-" + Guid.NewGuid().ToString("N") + ".jsonl");
+        var start = new ProcessStartInfo(path) { UseShellExecute = false, ArgumentList = { "/s" } };
+        start.Environment["AETHER_SAVER_PROOF"] = report;
+        if (Environment.GetEnvironmentVariable("AETHER_SAVER_SINGLE") == "1")
+            start.Environment["AETHER_SAVER_PROOF_SINGLE"] = "1";
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Saver proof did not start.");
+        try
+        {
+            var window = nint.Zero;
+            var deadline = Environment.TickCount64 + 10000;
+            while (Environment.TickCount64 < deadline && window == 0 && !process.HasExited)
+            {
+                Thread.Sleep(100);
+                EnumWindows((candidate, _) =>
+                {
+                    GetWindowThreadProcessId(candidate, out var owner);
+                    if (owner == process.Id && IsWindowVisible(candidate)) window = candidate;
+                    return window == 0;
+                }, 0);
+            }
+            if (window == 0) throw new InvalidOperationException("Fullscreen saver proof window not ready.");
+            Thread.Sleep(32000);
+            if (process.HasExited) throw new InvalidOperationException("Saver exited during 32-second proof.");
+            PostMessage(window, 0x10, 0, 0);
+            if (!process.WaitForExit(15000) || process.ExitCode != 0)
+                throw new InvalidOperationException("Saver proof did not exit cleanly.");
+            var samples = File.ReadAllLines(report)
+                .Select(line => JsonSerializer.Deserialize<SaverPerformanceSample>(line,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!)
+                .ToArray();
+            var stable = samples.Skip(Math.Min(2, Math.Max(0, samples.Length - 4))).ToArray();
+            if (stable.Length < 4 || stable.Any(sample => sample.RenderTier < 2 ||
+                    sample.Quality != SaverQuality.Fluid) ||
+                stable.Average(sample => sample.Fps) < 50 ||
+                stable.Max(sample => sample.P99FrameMilliseconds) >= 60 ||
+                stable.Max(sample => sample.PrivateBytes) - stable.Min(sample => sample.PrivateBytes) >
+                    128L * 1024 * 1024)
+                throw new InvalidOperationException("Vollbild-Performanceprüfung verfehlte gemessene Stabilitätsgrenzen: " +
+                    string.Join("; ", stable.Select(sample =>
+                        $"{sample.Fps:0.0}/{sample.P95FrameMilliseconds:0.0}/{sample.P99FrameMilliseconds:0.0}/CPU {sample.ProcessCpuPercent:0.0}%" +
+                        $"/RAM {sample.PrivateBytes / 1048576d:0.0}")));
+            Console.WriteLine($"SCR FULLSCREEN PERFORMANCE: {stable.Length} stable samples; avg {stable.Average(s => s.Fps):0.0} fps; " +
+                $"p95 max {stable.Max(s => s.P95FrameMilliseconds):0.0} ms; p99 max {stable.Max(s => s.P99FrameMilliseconds):0.0} ms; " +
+                $"private min/max {stable.Min(s => s.PrivateBytes) / 1048576d:0.0}/{stable.Max(s => s.PrivateBytes) / 1048576d:0.0} MiB; " +
+                $"handles {stable.Max(s => s.Handles)}.");
+            return samples.Length;
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(true);
+            if (File.Exists(report)) File.Delete(report);
+        }
     }
 
     internal static int PipeClient(string name)

@@ -44,7 +44,7 @@ public partial class HardwareBoardView
             Width = drawing.Bounds.Width, Height = drawing.Bounds.Height,
             IsHitTestVisible = false, Tag = "board-neon-bloom",
             Effect = new BlurEffect { Radius = 9, RenderingBias = RenderingBias.Performance },
-            CacheMode = new BitmapCache(), Opacity = .9
+            CacheMode = new BitmapCache(), Opacity = _screensaverLayout ? .9 : .22
         };
         Canvas.SetLeft(bloom, drawing.Bounds.Left);
         Canvas.SetTop(bloom, drawing.Bounds.Top);

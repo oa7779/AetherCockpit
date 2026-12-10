@@ -7,9 +7,9 @@ using SystemCockpit;
 using SystemCockpit.Controls;
 using SystemCockpit.Services;
 
-internal static class HardwareBoardTests
+internal static partial class HardwareBoardTests
 {
-    internal static int GpuPresentation(string? screenshotPrefix)
+    private static int LegacyGpuPresentation(string? screenshotPrefix)
     {
         var assertions = 0;
         void Check(bool condition, string message) { assertions++; if (!condition) throw new InvalidOperationException(message); }
@@ -74,7 +74,7 @@ internal static class HardwareBoardTests
         return assertions;
     }
 
-    internal static void RenderProfile(string isolate)
+    private static void LegacyRenderProfile(string isolate)
     {
         if (isolate is not ("" or "no-rays" or "verify" or "4k"))
             throw new ArgumentException("Render profile mode must be no-rays, verify or 4k.");
@@ -240,7 +240,7 @@ internal static class HardwareBoardTests
         return assertions;
     }
 
-    internal static int Ui(string? screenshot)
+    private static int LegacyUi(string? screenshot)
     {
         var assertions = 0;
         void Check(bool value, string message) { assertions++; if (!value) throw new InvalidOperationException(message); }
@@ -260,6 +260,36 @@ internal static class HardwareBoardTests
             Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             var canvas = (Canvas)view.FindName("BoardCanvas");
             assertions += VerifyLabels(view);
+            Check(canvas.Children.OfType<Polygon>().Count(p => Equals(p.Tag, "pcie-slot")) == 9 &&
+                canvas.Children.OfType<Polygon>().Count(p => Equals(p.Tag, "dimm-slot")) == 12 &&
+                canvas.Children.OfType<Polygon>().Count(p => Equals(p.Tag, "m2-slot")) == 6 &&
+                canvas.Children.OfType<Polygon>().Count(p => Equals(p.Tag, "chipset-package")) == 3 &&
+                canvas.Children.OfType<Polygon>().Count(p => Equals(p.Tag, "board-vrm-choke")) == 12 &&
+                canvas.Children.OfType<Polygon>().Count(p => Equals(p.Tag, "sensor-testpoint")) == 4,
+                "The shared product PCB includes schematic PCIe, DIMM, M.2, chipset, VRM and diagnostic-pad details.");
+            Check(canvas.Children.OfType<TextBlock>().Any(text =>
+                    text.Text.Contains("SCHEMATIC", StringComparison.Ordinal) ||
+                    text.Text.Contains("schematisch", StringComparison.OrdinalIgnoreCase)),
+                "Schematic board furniture is explicitly distinguished from detected Windows hardware.");
+            var originalThemeAccent = ((SolidColorBrush)canvas.Children.OfType<Polyline>()
+                .Single(line => Equals(line.Tag, "board-neon-rim")).Stroke).Color;
+            try
+            {
+                SkinCatalog.Apply(Application.Current, "vista-aero");
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                var themedAccent = ((SolidColorBrush)canvas.Children.OfType<Polyline>()
+                    .Single(line => Equals(line.Tag, "board-neon-rim")).Stroke).Color;
+                Check(themedAccent != originalThemeAccent &&
+                    ((SolidColorBrush)canvas.Background).Color ==
+                        ((SolidColorBrush)Application.Current.Resources["SceneBackdrop"]).Color &&
+                    ((TextBlock)view.FindName("CpuLive")).Text == "42.0",
+                    "The live product board follows the active theme without losing actual hardware/readout data.");
+            }
+            finally
+            {
+                SkinCatalog.Apply(Application.Current, model.Settings.Skin);
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            }
             var buttons = canvas.Children.OfType<Button>().Where(b => b.Tag is string key &&
                 !key.StartsWith("drive:") && !key.StartsWith("device:")).ToArray();
             Check(buttons.Length == 10, "All ten component callouts must render");
@@ -408,7 +438,8 @@ internal static class HardwareBoardTests
                 !ridgeInk.HasAnimatedProperties && !gridPalette.GradientStops.Any(s => s.HasAnimatedProperties),
                 "Scene rebuild releases old horizon brushes before replacing the landscape");
             Check(view.Groups.All(group => group.Devices.Count == 0) &&
-                !canvas.Children.OfType<Polygon>().Any(p => p.Tag is string),
+                !canvas.Children.OfType<Polygon>().Any(p =>
+                    p.Tag is string tag && view.Groups.Any(group => group.Key == tag)),
                 "Missing hardware removes installed component models, not just labels");
             Check(!view.FlowAnimating, "No schematic flow is animated when no hardware is detected");
             assertions += VerifyLabels(view);
@@ -428,7 +459,7 @@ internal static class HardwareBoardTests
             Check(view.DriveCount == 13 && canvas.Children.OfType<Button>()
                 .Count(b => b.Tag is string key && key.StartsWith("drive:")) == 13,
                 "Every SSD has its own drawable/clickable representation, including identical model names");
-            Check(Enumerable.Range(0, multiple.Length).All(index => view.BoardSurface.Contains(HardwareBoardView.DriveSlot(index))),
+            Check(Enumerable.Range(0, multiple.Length).All(index => view.BoardSurface.Contains(HardwareBoardView.IsometricDriveSlot(index))),
                 "Every actual drive slot fits on the PCB, including thirteen identical models");
             assertions += VerifyLabels(view);
             Check(!canvas.Children.OfType<TextBlock>().Any(t => t.Text.StartsWith("STORAGE EXPANSION")),
@@ -442,7 +473,7 @@ internal static class HardwareBoardTests
             view.Apply(Example with { Devices = Enumerable.Range(0, 100)
                 .Select(i => new BoardDevice("large" + i, "NVMe SSD", "DiskDrive", "OK")).ToArray() });
             Check(view.DriveCount == 100 && Enumerable.Range(0, 100).All(index =>
-                view.BoardSurface.Contains(HardwareBoardView.DriveSlot(index))),
+                view.BoardSurface.Contains(HardwareBoardView.IsometricDriveSlot(index))),
                 "Dynamic board grows without any drive count limit or slot clipping");
             assertions += VerifyLabels(view);
             view.Apply(Example with { Devices = multiple });

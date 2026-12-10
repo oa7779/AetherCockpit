@@ -26,6 +26,56 @@ internal static class ExtendedTests
         {
             var settings = new CockpitSettings();
             settings.Validate();
+            Check(settings.ScreensaverLiveSystemData,
+                "Fullscreen saver defaults to real live system data; preview remains isolated by process mode");
+            var designTokens = new System.Windows.ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/SystemCockpit;component/Controls/NeonInputs.xaml")
+            };
+            Check((double)designTokens["AetherSpace4"] == 4 &&
+                designTokens["AetherPageTitle"] is System.Windows.Style &&
+                designTokens["AetherSecondaryText"] is System.Windows.Style &&
+                SystemCockpit.Controls.WindowsProblemAssistant.DetectComponentRepairNeed(
+                    "The component store has repairable corruption detected.") &&
+                SystemCockpit.Controls.WindowsProblemAssistant.DetectSfcRepairNeed(
+                    "Windows Resource Protection found corrupt files and could not repair some of them.") &&
+                SystemCockpit.Controls.WindowsProblemAssistant.DetectRestartNeed(
+                    "Neustart erforderlich") &&
+                (double)designTokens["AetherSpace8"] == 8 &&
+                (double)designTokens["AetherTypeTitle"] == 24,
+                "Human UX tokens and strict repair decisions are explicitly testable");
+            Check(settings.PerformanceMode == "automatic" &&
+                settings.PerformanceApplications.Count == 0 &&
+                settings.PerformanceExclusions.Contains("chrome.exe", StringComparer.OrdinalIgnoreCase),
+                "Performance mode starts automatic with conservative browser exclusions");
+            Reject(() => (settings with { PerformanceMode = "boost" }).Validate(),
+                "Unknown performance mode accepted");
+            Check(!PerformanceModeService.Evaluate(new(true, false, true, 80, 80, 90)),
+                "Excluded browser/video process cannot activate performance mode from load alone");
+            Check(PerformanceModeService.Evaluate(new(true, false, false, 40, 20, 60)),
+                "Stable fullscreen plus CPU load can qualify without guessing every high-GPU workload");
+            Check(!PerformanceModeService.Evaluate(new(false, false, false, 95, 95, 90)),
+                "High CPU/GPU alone is not falsely classified as a game");
+            Check(PerformanceModeService.Matches(@"C:\Games\ForzaHorizon5.exe", "Forzahorizon5.exe"),
+                "Performance application matching accepts the exact executable name");
+            Check(!PerformanceModeService.Matches(@"C:\Games\ForzaHorizon5.exe", "horizon.exe"),
+                "Performance application matching rejects substring executable names");
+            Check(PerformanceModeService.Matches(@"C:\Games\ForzaHorizon5.exe", @"C:\Games\ForzaHorizon5.exe"),
+                "Performance application matching accepts an exact normalized full path");
+            var changes = new List<AetherPerformanceState>();
+            var mode = new PerformanceModeService(() => settings, changes.Add);
+            mode.SetManual(true);
+            mode.Observe(new LiveSample(DateTimeOffset.UtcNow, 0, 10, 1, 16, null, null, [], []));
+            Check(mode.State.Active && mode.State.Manual,
+                "Manual performance mode cannot be cleared by the same polling hysteresis");
+            var vm = new VirtualMachineInfo(Guid.NewGuid(), "Test VM", "Hyper-V", "Off", 4,
+                4L * 1024 * 1024 * 1024, null, 2, null, null);
+            Check(VirtualMachineService.ActionCommand(vm, VmAction.Shutdown, null)
+                    .Contains("-Force:$false", StringComparison.Ordinal),
+                "VM shutdown uses controlled Hyper-V shutdown, never hard Turn Off");
+            Check(VirtualMachineService.ActionCommand(vm, VmAction.Checkpoint, "AETHER-safe")
+                    .Contains("Checkpoint-VM", StringComparison.Ordinal),
+                "VM checkpoint is explicit and catalogued");
             Check(settings.RecordIntervalSeconds == 5, "Default log cadence 5 seconds");
             Reject(() => (settings with { CpuWarningC = double.NaN }).Validate(), "NaN CPU threshold accepted");
             Reject(() => (settings with { VoltageTolerancePercent = 0 }).Validate(), "Invalid ATX tolerance accepted");

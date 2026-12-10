@@ -19,6 +19,7 @@ namespace SystemCockpit;
 public partial class ControlCenterWindow : Window
 {
     public Task PendingOperations => Task.WhenAll(_operation, _autoTask);
+    internal AetherManagedActionCoordinator? ManagedActionCoordinator { get; set; }
     private readonly CockpitModel _model;
     private readonly StartupManager _startup = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherCockpit", "Backups"));
@@ -348,6 +349,13 @@ public partial class ControlCenterWindow : Window
                     job.Detail = DesktopUiText.Get("Job.CompletedDetail");
                 }
             }
+            catch (PackageUiCommitException ex)
+            {
+                Status.Text = DesktopUiText.Format("Job.Failed", label, ex.Message);
+                AppendTerminal(DesktopUiText.Format("Job.ErrorOutput", ex.Message));
+                Trace.TraceError("{0}: {1}", label, ex);
+                if (job is not null) { job.State = "FEHLGESCHLAGEN"; job.Detail = ex.Message; }
+            }
             catch (OperationCanceledException)
             {
                 Status.Text = DesktopUiText.Get("Job.Canceled");
@@ -448,31 +456,23 @@ public partial class ControlCenterWindow : Window
     private async void PackagesLoadClicked(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string kind }) return;
-        string script, label;
+        var searchTerm = PackageSearch.Text;
+        var label = kind switch
+        {
+            "list" => DesktopUiText.Get("Package.ListInstalled"),
+            "upgrade" => DesktopUiText.Get("Package.ListUpdates"),
+            _ => DesktopUiText.Get("Package.Search")
+        };
         try
         {
-            (script, label) = kind switch
-            {
-                "list" => (PackageCenter.ListScript, DesktopUiText.Get("Package.ListInstalled")),
-                "upgrade" => (PackageCenter.UpgradeListScript, DesktopUiText.Get("Package.ListUpdates")),
-                _ => (PackageCenter.SearchScript(PackageSearch.Text), DesktopUiText.Get("Package.Search"))
-            };
+            if (kind == "search") _ = PackageCenter.SearchScript(searchTerm);
         }
         catch (ArgumentException ex) { PackagesInfo.Text = ex.Message; return; }
         await RunAsync(label, async token =>
         {
-            var result = await AdminShell.RunAsync(script, TimeSpan.FromMinutes(10), token, ProgressOutput(raw: true));
-            if (result.ExitCode != 0)
-                throw new InvalidOperationException(DesktopUiText.Format("Package.NativeExit", result.ExitCode));
-            var rows = PackageCenter.ParseTable(result.Output);
-            PackageCenter.RecordEvidence(kind, rows, result.OutputTruncated);
-            _packageRows = rows;
-            _packageKind = kind;
-            PackagesGrid.ItemsSource = rows;
-            var blocked = rows.Count(r => !r.Actionable);
-            PackagesInfo.Text = DesktopUiText.Format("Package.Loaded", rows.Count, blocked) +
-                (kind == "upgrade" ? DesktopUiText.Get("Package.UpdateListOnly") : "");
-            return DesktopUiText.Format("Package.TableParsed", rows.Count);
+            var snapshot = await ReadPackageSnapshotAsync(kind, searchTerm, token);
+            await CommitPackageSnapshotAsync(snapshot, "Paketliste laden");
+            return DesktopUiText.Format("Package.TableParsed", snapshot.Rows.Count);
         });
     }
 
@@ -517,10 +517,18 @@ public partial class ControlCenterWindow : Window
             (skipped > 0 ? DesktopUiText.Format("Package.SkippedTargets", skipped) : "") +
             DesktopUiText.Get("Package.ConsentDetails") +
             (verb == "uninstall" ? DesktopUiText.Get("Package.UninstallPermanent") : "");
+        var refreshKind = _packageKind switch
+        {
+            "upgrade" => "upgrade",
+            "search" => "search",
+            _ => "list"
+        };
+        var refreshSearch = PackageSearch.Text;
         await RunAsync(DesktopUiText.Format("Package.RunTitle", verbText, ids.Count),
             token => RunPackageQueueAsync(verb, actionable, token,
                 (row, active) => AdminShell.RunAsync(PackageCenter.TargetCommandScript(verb, row),
-                    TimeSpan.FromMinutes(180), active, ProgressOutput(raw: true)), ActionJournal.Append),
+                    TimeSpan.FromMinutes(180), active, ProgressOutput(raw: true)), ActionJournal.Append,
+                active => ReadPackageSnapshotAsync(refreshKind, refreshSearch, active)),
             warning, admin: true, detailedConfirmation: true);
     }
 
@@ -1077,6 +1085,8 @@ public partial class ControlCenterWindow : Window
                 SidebarWidgetTemperatures = _model.Settings.SidebarWidgetTemperatures,
                 SidebarWidgetNetwork = _model.Settings.SidebarWidgetNetwork,
                 SidebarWidgetDrives = _model.Settings.SidebarWidgetDrives,
+                SidebarWidgetGuardian = _model.Settings.SidebarWidgetGuardian,
+                SidebarWidgetPerformance = _model.Settings.SidebarWidgetPerformance,
                 SidebarShortcuts = _model.Settings.SidebarShortcuts
             };
             settings.Save();

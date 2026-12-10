@@ -21,6 +21,9 @@ internal interface IManagerStore
     Task<bool> ApproveDeviceAsync(Guid id, CancellationToken cancellationToken);
     Task<bool> RevokeDeviceAsync(Guid id, CancellationToken cancellationToken);
     Task<ReportMetadataResponse> AddReportAsync(Guid deviceId, DateTimeOffset capturedAt, JsonElement report,
+        CancellationToken cancellationToken, string? deliveryKey = null);
+    Task<(ReportMetadataResponse Metadata, bool Duplicate)> AddHealthCaseAsync(
+        Guid deviceId, DateTimeOffset capturedAt, JsonElement report, string deliveryKey,
         CancellationToken cancellationToken);
     Task<ReportPage> GetReportsAsync(Guid? deviceId, int limit, int offset, CancellationToken cancellationToken);
     Task<StoredReportResponse?> GetReportAsync(Guid reportId, CancellationToken cancellationToken);

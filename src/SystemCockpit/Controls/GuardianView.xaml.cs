@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
@@ -41,8 +42,26 @@ public partial class GuardianView : UserControl
         public string State => DisplayState(Artifact.Transaction?.State.ToString() ??
             Artifact.Fields.GetValueOrDefault("state") ?? (Artifact.Pinned ? "Pinned" : "Documented"));
     }
+    internal sealed record GuardianCaseRow(GuardianCase Incident)
+    {
+        public string Id => Incident.Id;
+        public string State => Incident.State switch
+        {
+            GuardianCaseState.Active => "Aktiv",
+            GuardianCaseState.AutomaticallyResolved => "Automatisch behoben",
+            GuardianCaseState.ApprovalRequired => "Zustimmung erforderlich",
+            GuardianCaseState.RestartPending => "Neustart ausstehend",
+            GuardianCaseState.Closed => "Abgeschlossen",
+            _ => "Unbekannt"
+        };
+        public string Severity => Incident.Severity.ToString();
+        public string LastFinding => Incident.LastFinding;
+        public int Repeats => Incident.Repeats;
+        public string? AiSummary => Incident.AiSummary;
+    }
     private readonly GuardianVault _vault;
     private readonly GuardianActions _actions = new();
+    private readonly AetherHealthEngine _healthEngine = new();
     private readonly CancellationTokenSource _stop = new();
     private CancellationTokenSource? _work;
     private Task _pending = Task.CompletedTask;
@@ -54,15 +73,216 @@ public partial class GuardianView : UserControl
     private int? _openOperationCount;
     private DateTimeOffset? _lastCheck;
     internal bool Synthetic { get; set; }
+    internal GuardianCaseStore? CaseStore { get; set; }
+    internal Func<string, CancellationToken, Task>? ApproveRecovery { get; set; }
     internal Func<CancellationToken, Task<IntelligenceSnapshot>>? Capture { get; set; }
+    internal Func<CancellationToken, Task<AetherMaintenanceServiceHealth>>? ReadMaintenanceServiceHealth { get; set; }
     internal Func<IReadOnlyList<TimelineEntry>>? Timeline { get; set; }
     internal Func<ProcessHistory>? ProcessHistory { get; set; }
+    internal Func<IReadOnlyCollection<ResourcePoint>>? ResourceHistory { get; set; }
     internal Func<IReadOnlyList<DiagnosisRecording>>? Recordings { get; set; }
     internal Func<GuardianConfigurationData>? Configuration { get; set; }
     internal GuardianConfigurationAction? ConfigurationAction { get => _actions.Configuration; set => _actions.Configuration = value; }
     internal Action<TimelineEntry>? Mark { get; set; }
     internal IReadOnlyList<GuardianArtifact> Artifacts => _artifacts;
     internal Task Pending => _pending;
+    internal void SetWatcherStatus(string message)
+    {
+        StatusState.Text = message.StartsWith("Guardian aktiv", StringComparison.Ordinal)
+            ? "Wächter aktiv"
+            : message.StartsWith("Guardian pausiert", StringComparison.Ordinal)
+                ? "Wächter pausiert"
+                : message.Contains("fehlgeschlagen", StringComparison.OrdinalIgnoreCase) ||
+                    message.Contains("Fehler", StringComparison.OrdinalIgnoreCase)
+                    ? "Wächter mit Fehler"
+                    : "Wächter wird gestartet";
+        OverallCaseState.Text = StatusState.Text;
+        Status.Text = StatusState.Text == "Wächter aktiv"
+            ? "Guardian beobachtet den Rechner. AETHER-eigene Komponenten werden im definierten Sicherheitsvertrag überwacht."
+            : StatusState.Text == "Wächter pausiert"
+                    ? message
+                    : message;
+    }
+
+    internal void ShowRestartRecommendation(string message)
+    {
+        StatusState.Text = "Eingriff erforderlich";
+        OverallCaseState.Text = "Neustartentscheidung erforderlich";
+        Status.Text = message + " Prüfen Sie offene Anwendungen und wählen Sie den Neustart bewusst außerhalb des Assistenten.";
+    }
+
+    internal async Task RefreshCaseDashboardAsync(CancellationToken token)
+    {
+        if (_shutdown || Synthetic || CaseStore is null) return;
+        if (ReadMaintenanceServiceHealth is { } readMaintenanceServiceHealth)
+        {
+            try
+            {
+                var serviceHealth = await readMaintenanceServiceHealth(token).ConfigureAwait(true);
+                SetMaintenanceServiceHealth(serviceHealth);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                InvalidOperationException or ArgumentException)
+            {
+                SetMaintenanceServiceHealth(new(AetherMaintenanceServiceStatus.ServiceUnavailable,
+                    DateTimeOffset.UtcNow, false, false, false, null,
+                    "Wartungsdienststatus konnte nicht sicher gelesen werden.", null, ex.GetType().Name));
+            }
+        }
+        var selectedId = (GuardianCasesRows.SelectedItem as GuardianCaseRow)?.Id;
+        var cases = await CaseStore.ReadCasesAsync(token);
+        var network = await CaseStore.ReadNetworkHistoryAsync(token);
+        var runs = await CaseStore.ReadWatchEventsAsync(token);
+        token.ThrowIfCancellationRequested();
+        var openCases = cases.Where(item => item.State is GuardianCaseState.Active or
+            GuardianCaseState.ApprovalRequired or GuardianCaseState.RestartPending).ToArray();
+        GuardianCasesRows.ItemsSource = openCases.OrderByDescending(item => item.LastFindingAt)
+            .Take(100).Select(item => new GuardianCaseRow(item)).ToArray();
+        var hasOpenCases = openCases.Length > 0;
+        GuardianCasesEmpty.Visibility = hasOpenCases ? Visibility.Collapsed : Visibility.Visible;
+        GuardianCasesRows.Visibility = hasOpenCases ? Visibility.Visible : Visibility.Collapsed;
+        GuardianCaseDetails.Visibility = hasOpenCases ? Visibility.Visible : Visibility.Collapsed;
+        OpenCount.Text = openCases.Length.ToString();
+        ActiveCaseCount.Text = cases.Count(item => item.State == GuardianCaseState.Active).ToString();
+        ResolvedCaseCount.Text = cases.Count(item => item.State == GuardianCaseState.AutomaticallyResolved).ToString();
+        ApprovalCaseCount.Text = cases.Count(item => item.State == GuardianCaseState.ApprovalRequired).ToString();
+        RestartCaseCount.Text = cases.Count(item => item.State == GuardianCaseState.RestartPending).ToString();
+        var lastCompleted = cases.Where(item => item.Actions.Any(action => action.CompletedAt is not null))
+            .OrderByDescending(item => item.Actions.Max(action => action.CompletedAt ?? DateTimeOffset.MinValue))
+            .FirstOrDefault();
+        LastGuardianAction.Text = lastCompleted is null
+            ? "Was hat Guardian zuletzt getan? Noch keine abgeschlossene Maßnahme."
+            : string.IsNullOrWhiteSpace(lastCompleted.AiSummary)
+                ? $"Was hat Guardian zuletzt getan? Eine AETHER-Maßnahme wurde {(lastCompleted.Actions.LastOrDefault()?.Succeeded == true ? "mit bestätigter Wirkung abgeschlossen" : "mit offenem Ergebnis beendet")}."
+                : $"Was hat Guardian zuletzt getan?\n{lastCompleted.AiSummary}";
+        if (network.Count == 0)
+        {
+            NetworkQualitySummary.Text = "Netzwerkqualität: noch keine Langzeitprobe.";
+            LongTermSummary.Text = "Langzeitentwicklung: noch keine Zeitreihe.";
+        }
+
+        else
+        {
+            var latest = network[^1];
+            NetworkQualitySummary.Text = $"Netzwerkqualität: {latest.FaultDomain} · Adapter {latest.AdapterId ?? "nicht verfügbar"} · " +
+                $"Gateway {latest.GatewayMilliseconds?.ToString("0.#", CultureInfo.InvariantCulture) ?? "—"} ms · " +
+                $"DNS {latest.DnsMilliseconds?.ToString("0.#", CultureInfo.InvariantCulture) ?? "—"} ms · " +
+                $"Internet {latest.InternetMilliseconds?.ToString("0.#", CultureInfo.InvariantCulture) ?? "—"} ms.";
+            var first = network[0];
+            var contexts = network.Where(item => item.AdapterId is not null && item.Gateway is not null)
+                .Select(item => item.AdapterId + "\0" + item.Gateway).Distinct(StringComparer.Ordinal).Count();
+            LongTermSummary.Text = $"Langzeitentwicklung: {network.Count} begrenzte Proben seit {first.CapturedAt:dd.MM.yyyy HH:mm} " +
+                $"(Aufbewahrung 30 Tage) · {contexts} Adapter/Gateway-Kontext(e) · Wächterereignisse {runs.Count}.";
+        }
+        var selected = GuardianCasesRows.Items.Cast<GuardianCaseRow>()
+            .FirstOrDefault(item => item.Id == selectedId);
+        if (selected is not null)
+            GuardianCasesRows.SelectedItem = selected;
+        else if (GuardianCasesRows.Items.Count > 0)
+            GuardianCasesRows.SelectedIndex = 0;
+        if (GuardianCasesRows.SelectedItem is null)
+            GuardianCaseDetails.Text = "Noch keine korrelierten Guardian-Fälle. Einzelne Proben werden nicht als Alarmflut angezeigt.";
+        UpdateCaseOverallState(cases);
+    }
+
+    private void SetMaintenanceServiceHealth(AetherMaintenanceServiceHealth health)
+    {
+        MaintenanceServiceState.Text = health.Status switch
+        {
+            AetherMaintenanceServiceStatus.ServiceNotInstalled => "Nicht installiert",
+            AetherMaintenanceServiceStatus.ServiceStopped => "Installiert · beendet",
+            AetherMaintenanceServiceStatus.ServiceCrashLoop => "Blockiert · wiederholter Dienstfehler",
+            AetherMaintenanceServiceStatus.Healthy => "Gesund",
+            AetherMaintenanceServiceStatus.Degraded => "Eingeschränkt",
+            AetherMaintenanceServiceStatus.IntegrityFailed => "Integritätsprüfung fehlgeschlagen",
+            AetherMaintenanceServiceStatus.ProtocolMismatch => "Protokoll inkompatibel",
+            AetherMaintenanceServiceStatus.ServiceIdentityMismatch => "Registrierung nicht vertrauenswürdig",
+            _ => "Nicht verfügbar"
+        };
+        var protocol = health.ProtocolVersion is { } version
+            ? $"Protokoll v{version}" : "Protokoll ungeprüft";
+        var integrity = health.IntegrityVerified ? "Integrität geprüft" : "Integrität nicht bestätigt";
+        MaintenanceServiceDetails.Text = $"{protocol} · {integrity}\n{health.Summary}";
+    }
+
+    private void GuardianCaseSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (GuardianCasesRows.SelectedItem is GuardianCaseRow row)
+        {
+            GuardianCaseDetails.Text =
+                $"{row.State} · {row.Severity}\n\n" +
+                $"{row.LastFinding}\n\n" +
+                (string.IsNullOrWhiteSpace(row.AiSummary)
+                    ? "Lokale KI-Zusammenfassung: noch nicht verfügbar.\n\n"
+                    : $"AETHER-KI-Zusammenfassung:\n{row.AiSummary}\n\n") +
+                $"Wiederholungen: {row.Repeats}. Technische Belege bleiben in AETHER lokal gespeichert.\n\n" +
+                (row.Incident.State == GuardianCaseState.AutomaticallyResolved
+                    ? "Muss ich etwas tun? Nein. Guardian hat die Wirkung geprüft."
+                    : row.Incident.State == GuardianCaseState.ApprovalRequired
+                        ? "Muss ich etwas tun? Bitte die vorgeschlagene Maßnahme im technischen Bereich prüfen."
+                        : "Muss ich etwas tun? Guardian beobachtet den Fall weiter.");
+            ApproveRecoveryButton.Visibility = CanApproveRecovery(row.Incident)
+                ? Visibility.Visible : Visibility.Collapsed;
+            ApproveRecoveryButton.IsEnabled = ApproveRecovery is not null && !_isRunning;
+        }
+        else
+            ApproveRecoveryButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void ApproveRecoveryClicked(object sender, RoutedEventArgs e)
+    {
+        if (GuardianCasesRows.SelectedItem is not GuardianCaseRow row ||
+            !CanApproveRecovery(row.Incident))
+            return;
+        var maintenanceWorker = row.Incident.CorrelationKey == "aether-maintenance-service:worker";
+        var actionId = row.Incident.CorrelationKey.StartsWith("aether-runtime:", StringComparison.Ordinal) ||
+            maintenanceWorker
+            ? "aether.runtime.restart" : "aether.server.reconnect";
+        var contract = AetherRepairCatalog.Create(actionId, "Guardian",
+            row.Incident.CorrelationKey, row.Incident.LastFinding);
+        if (!Confirm(maintenanceWorker
+                ? "Guardian — Wartungsdienst-Worker wiederherstellen"
+                : "Guardian — lokale Reparaturfreigabe",
+                "Der aktuelle Befund wird unmittelbar vor der Aktion erneut geprüft.\n\n" +
+                JsonSerializer.Serialize(contract, Display)))
+            return;
+        Run(async token =>
+        {
+            var approve = ApproveRecovery ??
+                throw new InvalidOperationException("Guardian-Recovery-Freigabe ist nicht verbunden.");
+            try { await approve(row.Incident.Id, token); }
+            finally
+            {
+                if (!_shutdown)
+                    await RefreshCaseDashboardAsync(CancellationToken.None);
+            }
+        });
+    }
+
+    private bool CanApproveRecovery(GuardianCase incident) =>
+        !Synthetic && incident.State == GuardianCaseState.ApprovalRequired &&
+        (incident.CorrelationKey.StartsWith("aether-runtime:", StringComparison.Ordinal) ||
+         incident.CorrelationKey == "aether-maintenance-service:worker" ||
+         incident.CorrelationKey == "aether-server:manager");
+
+    private void HelpClicked(object sender, RoutedEventArgs e) =>
+        new AetherHelpWindow { Owner = Window.GetWindow(this) }.Show();
+
+    private void UpdateCaseOverallState(IReadOnlyList<GuardianCase> cases)
+    {
+        if (StatusState.Text == "Wächter aktiv" && cases.Any(item => item.State == GuardianCaseState.ApprovalRequired))
+            OverallCaseState.Text = "Eingriff erforderlich";
+        else if (StatusState.Text == "Wächter aktiv" && cases.Any(item => item.State == GuardianCaseState.Active))
+            OverallCaseState.Text = "Auffälligkeit erkannt";
+        else if (StatusState.Text == "Wächter pausiert")
+            OverallCaseState.Text = "Pausiert";
+        else if (StatusState.Text == "Wächter aktiv")
+            OverallCaseState.Text = "Stabil · Beobachtung läuft";
+        else
+            OverallCaseState.Text = StatusState.Text;
+    }
+
     private GuardianContext Context => Synthetic ? new("synthetic", "synthetic") : IntelligenceSources.GuardianContext();
     public GuardianView() : this(GuardianVault.DefaultDirectory) { }
     internal GuardianView(string root)
@@ -221,10 +441,12 @@ public partial class GuardianView : UserControl
         var actionVisible = selected is "Change Journal" or "Rollback Center" ? Visibility.Visible : Visibility.Collapsed;
         ActionTools.Visibility = actionVisible;
         ActionToolsHeader.Visibility = actionVisible;
-        var diagnosticVisible = selected is "Crash Lab" or "Deep Trace" or "Rescue Package" ? Visibility.Visible : Visibility.Collapsed;
+        var diagnosticVisible = selected is "Crash Lab" or "Health Assessment" or "Network Health" or "Deep Trace" or "Rescue Package"
+            ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticTools.Visibility = diagnosticVisible;
         DiagnosticToolsHeader.Visibility = diagnosticVisible;
         CrashTools.Visibility = selected == "Crash Lab" ? Visibility.Visible : Visibility.Collapsed;
+        NetworkTools.Visibility = selected == "Network Health" ? Visibility.Visible : Visibility.Collapsed;
         TraceTools.Visibility = selected == "Deep Trace" ? Visibility.Visible : Visibility.Collapsed;
         RescueTools.Visibility = selected == "Rescue Package" ? Visibility.Visible : Visibility.Collapsed;
         var maintenanceVisible = selected == "Maintenance Window" ? Visibility.Visible : Visibility.Collapsed;
@@ -241,9 +463,18 @@ public partial class GuardianView : UserControl
             "Deep Trace" => RecoveryKind.DiagnosticEvidence,
             "Maintenance Window" => RecoveryKind.Maintenance,
             "Rescue Package" => RecoveryKind.RescuePackage,
+            "Health Assessment" or "Network Health" => RecoveryKind.DiagnosticEvidence,
             _ => (RecoveryKind?)null
         };
-        var rows = _artifacts.Where(a => (kind is null || a.Kind == kind) &&
+        var assessmentType = selected switch
+        {
+            "Health Assessment" => "GuardianHealth/1",
+            "Network Health" => "GuardianNetwork/1",
+            _ => null
+        };
+        var rows = _artifacts.Where(a => (assessmentType is not null
+                ? a.Kind == RecoveryKind.DiagnosticEvidence && a.Fields.GetValueOrDefault("assessmentType") == assessmentType
+                : kind is null || a.Kind == kind) &&
             (a.Name + " " + a.Id + " " + a.Summary).Contains(Search.Text, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(a => a.Created).Select(a => new Row(a)).ToArray();
         Rows.ItemsSource = rows;
@@ -302,6 +533,8 @@ public partial class GuardianView : UserControl
             "Update Intelligence" => "updates",
             "Driver Guard" => "drivers",
             "Crash Lab" when Crash.SelectedItem is TimelineEntry => "crash",
+            "Health Assessment" => "health-assess",
+            "Network Health" => "network-assess",
             "Deep Trace" when TraceProfile.SelectedItem is GuardianTraceProfile => "trace-profile",
             "Maintenance Window" when _planned?.Plan is not null => "maintenance",
             "Rescue Package" when artifact?.Kind == RecoveryKind.RescuePackage => "inspect-private",
@@ -331,6 +564,8 @@ public partial class GuardianView : UserControl
             "Update Intelligence" => "Liest die vorhandene Updatehistorie ohne Suche oder Installation.",
             "Driver Guard" => "Erfasst den belegten Treiberzustand. Installiert oder sichert keinen Treiber.",
             "Crash Lab" => "Wertet nur einen ausgewählten qualifizierten Absturz- oder Hangfall aus.",
+            "Health Assessment" => "Erfasst lokale Langzeittrends und Windows-Startmarker. Das Ergebnis ist lesend; ein Neustart wird nie ausgeführt oder geplant.",
+            "Network Health" => "Misst auf ausdrückliche Aktion Adapter, Gateway, DNS und begrenzte Erreichbarkeit; keine automatische Netzwerkänderung.",
             "Deep Trace" => "Zeigt Profilgrenzen; eine reale ETW-Aufzeichnung bleibt gesperrt.",
             "Maintenance Window" => "Ein Wartungsablauf benötigt zuerst einen angezeigten Änderungsplan.",
             "Rescue Package" => "Paketprüfung ist erst nach Auswahl eines vorhandenen Guardian-Paketnachweises verfügbar.",
@@ -471,6 +706,63 @@ public partial class GuardianView : UserControl
             Status.Text = "Tatsächlicher Zustand neu gelesen. Keine alte Aktion fortgesetzt; für weitere Änderungen einen neuen Plan erstellen."; return;
         }
         if (command == "updates") { await SaveAsync(await GuardianWorkflows.UpdatesAsync(Context, token), token); return; }
+        if (command == "health-assess")
+        {
+            var boot = Synthetic
+                ? GuardianBootState.FromEvents(DateTimeOffset.UtcNow, TimeSpan.Zero, [], issues: ["Synthetische Prüfung; keine Windows-Startmarker gelesen."])
+                : await GuardianBootState.ReadAsync(token);
+            var input = new GuardianHealthInput(boot, ResourceHistory?.Invoke()?.ToArray() ?? [],
+                ProcessHistory?.Invoke().Rows.Values.ToArray() ?? [], Timeline?.Invoke() ?? []);
+            var eligibility = new GuardianRestartEligibility(null, null, null, null, null, null, null);
+            var assessment = GuardianHealth.Assess(input, eligibility);
+            if (assessment.RestartCandidate && Confirm("AETHER Guardian — sichere Erinnerungsprüfung",
+                "Guardian startet oder plant keinen Neustart. Bestätigen Sie nur dann, wenn KEIN Windows-Update, keine Installation, Sicherung, Präsentation, Spiel, ungespeicherte kritische Arbeit oder lange Berechnung läuft. Soll Guardian die Befunde als begründete Neustartempfehlung kennzeichnen?"))
+            {
+                eligibility = new(false, false, false, false, false, false, false);
+                assessment = GuardianHealth.Assess(input, eligibility);
+            }
+            var json = JsonSerializer.Serialize(assessment, Display);
+            var healthArtifact = GuardianVault.Artifact(RecoveryKind.DiagnosticEvidence, "Guardian — Langzeit- und Neustartdiagnose",
+                Context, assessment.RestartRecommendation
+                    ? "Mehrere belegte Auffälligkeiten passen zusammen. Neustart nur empfohlen; keine Ausführung, Erinnerung oder Planung wurde ausgelöst."
+                    : "Lesende Langzeitbewertung. Keine automatische Maßnahme; Betriebszeit allein begründet keinen Neustart.",
+                new Dictionary<string, string> { ["assessmentType"] = "GuardianHealth/1", ["assessment"] = json });
+            await SaveAsync(healthArtifact, token);
+            SetDetails(json, assessment.RestartRecommendation
+                ? "Mehrere aktuelle Befunde und Ihre ausdrückliche Bestätigung der ruhigen Arbeitsphase sprechen für eine risikoarme Neustartempfehlung. Es wurde nichts neu gestartet."
+                : "Befunde, Quellenlücken und lokaler Trend. Keine Neustartaktion oder Zeitplanung wurde ausgelöst.");
+            Status.Text = assessment.RestartRecommendation
+                ? "Neustart begründet empfohlen; manuelle Entscheidung bleibt erforderlich. Keine Systemänderung."
+                : "Guardian-Langzeitdiagnose gespeichert; keine automatische Neustartempfehlung.";
+            return;
+        }
+        if (command == "network-assess")
+        {
+            if (Synthetic) throw new InvalidOperationException("Synthetische Oberfläche sendet keine Netzwerkproben.");
+            var target = NetworkTarget.Text.Trim();
+            if (!Confirm("Guardian — begrenzte Netzwerkprobe",
+                "AETHER liest Adapterzähler, löst www.msftconnecttest.com auf und sendet höchstens je einen Ping an Gateway und externes Prüfziel." +
+                (target.Length > 0 ? $"\nOptionales Ziel: {target} (DNS plus höchstens ein Ping)." : "") +
+                "\nKeine dauerhaften Geschwindigkeitstests und keine Änderungen an Adapter, DNS, VPN oder Firewall. Fortfahren?")) return;
+            var (baseline, baselineCount) = ReadNetworkBaseline();
+            var options = GuardianNetworkQualityOptions.Default with
+            { SelectedTarget = target.Length == 0 ? null : target };
+            var measurement = await new GuardianNetworkQualityCore().MeasureAsync(options, baseline, token);
+            var assessment = JsonSerializer.Serialize(measurement, IntelligenceModel.Json);
+            var networkArtifact = GuardianVault.Artifact(RecoveryKind.DiagnosticEvidence, "Guardian — Netzwerkqualität", Context,
+                $"{measurement.FaultDomain}: {measurement.Assessment} Lokale Vergleichsbasis: {baselineCount} frühere eigene Proben; keine Konfigurationsänderung.",
+                new Dictionary<string, string>
+                {
+                    ["assessmentType"] = "GuardianNetwork/1",
+                    ["assessment"] = assessment,
+                    ["baselineCount"] = baselineCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                });
+            await SaveAsync(networkArtifact, token);
+            SetDetails(JsonSerializer.Serialize(measurement, Display),
+                $"Netzwerkprobe: {measurement.FaultDomain}. Baseline: {baselineCount} lokale frühere Proben. Keine automatische Reparatur.");
+            Status.Text = $"{measurement.FaultDomain}: {measurement.Assessment} Keine Netzwerkänderung.";
+            return;
+        }
         if (command == "trace-profile")
         {
             var profile = SelectedTraceProfile;
@@ -563,6 +855,13 @@ public partial class GuardianView : UserControl
             if (Synthetic) throw new InvalidOperationException("Synthetische Oberfläche führt keine Windows-Aktion aus.");
             var next = GuardianMaintenance.Steps(selectedObject!).FirstOrDefault(s => s.State != "Completed")
                 ?? throw new InvalidOperationException("Keine offenen Schritte.");
+            CockpitSettings settings;
+            try { settings = CockpitSettings.Load(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+            { settings = new(); }
+            var healthDecision = _healthEngine.EvaluateMaintenance(selectedObject!, settings);
+            if (healthDecision.Level is not AetherHealthActionLevel.UserDecision)
+                throw new InvalidOperationException("Wartungsaktion verletzt den gemeinsamen Health-Entscheidungsvertrag.");
             if (!Confirm("Guardian — nächsten Wartungsschritt bestätigen", JsonSerializer.Serialize(next, Display))) return;
             var reservation = GuardianMaintenance.Reserve(selectedObject!, Context, Core, true);
             await SaveAsync(reservation.Pending, token);
@@ -603,6 +902,49 @@ public partial class GuardianView : UserControl
                 "Vorher-/Nachhervergleich des beobachteten Installationsintervalls.");
         }
     }
+    private (GuardianNetworkBaseline? Baseline, int Count) ReadNetworkBaseline()
+    {
+        var values = new List<GuardianNetworkQualitySnapshot>();
+        foreach (var artifact in _artifacts.Where(a => a.Context == Context &&
+                     a.Created >= DateTimeOffset.UtcNow - TimeSpan.FromDays(30) &&
+                     a.Fields.GetValueOrDefault("assessmentType") == "GuardianNetwork/1")
+                 .OrderByDescending(a => a.Created).Take(32))
+        {
+            if (!artifact.Fields.TryGetValue("assessment", out var json))
+                throw new JsonException("Gespeicherte Netzwerkprobe hat keinen Messinhalt.");
+            var measurement = JsonSerializer.Deserialize<GuardianNetworkQualitySnapshot>(json, IntelligenceModel.Json)
+                ?? throw new JsonException("Gespeicherte Netzwerkprobe ist leer.");
+            GuardianNetworkQualityCore.Validate(measurement);
+            values.Add(measurement);
+        }
+        if (values.Count == 0) return (null, 0);
+        var adapterId = values.Select(value => value.SelectedAdapterId)
+            .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id));
+        if (adapterId is null) return (null, 0);
+        var matching = values.Where(value => value.SelectedAdapterId == adapterId).ToArray();
+        static double? Median(IEnumerable<double?> source)
+        {
+            var items = source.Where(value => value is { } number && double.IsFinite(number) && number >= 0)
+                .Select(value => value!.Value).Order().ToArray();
+            if (items.Length == 0) return null;
+            var middle = items.Length / 2;
+            return items.Length % 2 == 0 ? (items[middle - 1] + items[middle]) / 2 : items[middle];
+        }
+        var baseline = new GuardianNetworkBaseline(
+            Median(matching.Where(value => value.GatewayPing.Succeeded).Select(value => value.GatewayPing.Milliseconds)),
+            Median(matching.Where(value => value.ExternalPing.Succeeded).Select(value => value.ExternalPing.Milliseconds)),
+            Median(matching.Where(value => value.ExternalDns.Succeeded).Select(value => value.ExternalDns.Milliseconds)))
+        {
+            LocalTrafficMegabitsPerSecond = Median(matching.Where(value =>
+                value.LocalTraffic.Availability == GuardianNetworkAvailability.Available)
+                .Select(value => value.LocalTraffic.MegabitsPerSecond)),
+            LocalTrafficSampleCount = matching.Count(value =>
+                value.LocalTraffic.Availability == GuardianNetworkAvailability.Available),
+            SelectedAdapterId = adapterId
+        };
+        return (baseline, matching.Length);
+    }
+
     private static bool Confirm(string title, string text) => MessageBox.Show(text, title, MessageBoxButton.YesNo,
         MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
     private void ExecuteClicked(object sender, RoutedEventArgs e)
@@ -766,7 +1108,7 @@ public partial class GuardianView : UserControl
         await _pending;
         Rows.ItemsSource = null; Crash.ItemsSource = null;
         _artifacts = []; _planned = null; _core = null;
-        Capture = null; Timeline = null; ProcessHistory = null; Recordings = null;
+        Capture = null; Timeline = null; ProcessHistory = null; ResourceHistory = null; Recordings = null;
         Configuration = null; ConfigurationAction = null; Mark = null;
         _work?.Dispose(); _stop.Dispose();
     }

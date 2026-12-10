@@ -1,10 +1,18 @@
+param(
+    [string]$SetupPath = '',
+    [string]$OutputDirectory = ''
+)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $profile = [xml](Get-Content -LiteralPath (Join-Path $root 'src\SystemCockpit\Properties\PublishProfiles\PortableBeta.pubxml') -Raw)
 $version = [string]$profile.Project.PropertyGroup.Version
-$name = "AetherCockpit-Setup-$version-win-x64.exe"
-$setup = Join-Path $root "dist\$name"
-$destination = Join-Path $root "dist\intune\$version"
+$defaultName = "AetherCockpit-Setup-$version-win-x64.exe"
+$setup = if ($SetupPath) { [IO.Path]::GetFullPath($SetupPath) } else { Join-Path $root "dist\$defaultName" }
+$name = [IO.Path]::GetFileName($setup)
+$destination = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path $root "dist\intune\$version"
+}
 $tool = Join-Path $root 'tools\intune\IntuneWinAppUtil.exe'
 if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Setup fehlt: $setup" }
 if (!(Test-Path -LiteralPath $tool -PathType Leaf)) { throw "Microsoft Win32 Content Prep Tool separat bereitstellen: $tool" }

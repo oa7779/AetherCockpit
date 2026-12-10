@@ -54,11 +54,15 @@ internal static class ConsolidationMeasurements
             records.Add(Measure("frameglow-original-visible"));
             FrameGlow.SetEnabled(border, false);
             FrameGlow.SetVisible(border, false);
-            board = new HardwareBoardView { DataContext = new CockpitModel { MotionEnabled = true } };
+            var boardModel = new CockpitModel { MotionEnabled = true };
+            board = new HardwareBoardView { DataContext = boardModel };
             board.UseScreensaverLayout();
             board.Apply(HardwareBoardTests.IllustrationExample);
             border.Child = board;
-            records.Add(Measure("synthetic-board-visible"));
+            records.Add(Measure("synthetic-board-full-animation"));
+            boardModel.MotionEnabled = false;
+            records.Add(Measure("synthetic-board-saving-no-animation"));
+            boardModel.MotionEnabled = true;
             board.Visibility = Visibility.Collapsed;
             records.Add(Measure("synthetic-board-collapsed"));
         }

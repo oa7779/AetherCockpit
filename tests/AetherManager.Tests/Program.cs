@@ -53,7 +53,8 @@ internal static partial class Runner
             Check((await reopened.CompleteAsync(id, diagnostic.Id, completion, token)).State == "completed", "Completion recorded");
             Check((await reopened.CompleteAsync(id, diagnostic.Id, completion, token)).Output == completion.Output, "Completion is idempotent");
             await Reject<InvalidOperationException>(() => reopened.CancelAsync(diagnostic.Id, token));
-            await reopened.SetPolicyAsync(id, new(true, true), token);
+            await Reject<ArgumentException>(() => reopened.SetPolicyAsync(id, new(true, true), token));
+            await reopened.SetPolicyAsync(id, new(true, false), token);
             await Reject<InvalidOperationException>(() => reopened.CreateJobAsync(id, new("dns-cache-clear", true), token));
             await reopened.HeartbeatAsync(id, new("test", true, true), token);
             var updateId = Guid.NewGuid();
@@ -67,28 +68,22 @@ internal static partial class Runner
             await reopened.CompleteAsync(id, search.Id, new(searchClaim!.ClaimToken, 0, offers, false), token);
             await Reject<InvalidOperationException>(() => reopened.CreateJobAsync(id,
                 new("windows-update-install", true, search.Id, update with { EulaHash = new string('B', 64) }), token));
-            await Reject<ArgumentException>(() => reopened.CreateJobAsync(id,
+            await Reject<InvalidOperationException>(() => reopened.CreateJobAsync(id,
                 new("windows-update-install", true, search.Id, update with { AcceptEula = false }), token));
             await Reject<ArgumentException>(() => reopened.CreateJobAsync(id, new("inventory", false, search.Id, update), token));
-            var approvedUpdate = await reopened.CreateJobAsync(id, new("windows-update-install", true, search.Id, update), token);
-            Check(approvedUpdate.Update == update && !approvedUpdate.Automatic, "Exactly reviewed update bound to manual job");
-            await reopened.CancelAsync(approvedUpdate.Id, token);
             await Reject<InvalidOperationException>(() => reopened.CreateJobAsync(id, new("dns-cache-clear"), token));
             await Reject<InvalidOperationException>(() => reopened.CreateAutoRepairAsync(id, new(false, true), token));
-            var auto = await reopened.CreateAutoRepairAsync(id, new(true, true), token);
-            Check(auto?.ActionId == "dns-cache-clear" && auto.Automatic, "Narrow automatic repair queued with evidence");
-            Check(await reopened.CreateAutoRepairAsync(id, new(true, true), token) is null, "Automatic repair cooldown persists");
+            await Reject<InvalidOperationException>(() => reopened.CreateAutoRepairAsync(id, new(true, true), token));
             await reopened.SetPolicyAsync(id, new(), token);
-            Check(await reopened.ClaimAsync(id, token) is null, "Revoked policy prevents queued changes");
-            Check((await reopened.CancelAsync(auto!.Id, token)).State == "cancelled", "Queued repair cancelled");
+            Check(await reopened.ClaimAsync(id, token) is null, "No remote system-changing jobs are queued");
             var queued = await reopened.CreateJobAsync(id, new("inventory"), token);
             Check(await reopened.SetDeviceApprovalAsync(id, false, token), "Device revoked");
             Check((await reopened.GetJobAsync(queued.Id, token))?.State == "cancelled", "Revocation cancels queued jobs");
             await Reject<InvalidOperationException>(() => reopened.ClaimAsync(id, token));
             Check(!await reopened.SetDeviceApprovalAsync(id, true, token), "Revoked device requires new enrollment");
             Check((await reopened.GetAuditAsync(token)).Length > 10, "Administrative transitions audited");
-            Check(ManagedActionCatalog.All.Where(action => action.CanAutoRepair).Select(action => action.Id)
-                .SequenceEqual(["dns-cache-clear"]), "Only DNS cache action eligible for automatic repair");
+            Check(ManagedActionCatalog.All.All(action => !action.CanAutoRepair),
+                "No managed-server action is eligible for automatic repair");
             Check(new ClientConfiguration("https://aether.example.net:5187/", id, "").ServerUri().Scheme == "https", "HTTPS target accepted");
             foreach (var url in new[] { "http://aether.example.net/", "https://user:pass@example.net/", "https://example.net/path", "https://example.net/?q=x" })
                 await Reject<InvalidDataException>(() => Task.FromResult(new ClientConfiguration(url, id, "").ServerUri()));

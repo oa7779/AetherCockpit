@@ -25,12 +25,18 @@ internal static class ModuleTests
             Row("7-Zip", "7zip.7zip", "24.08", "24.09", "winget") + "\n";
         var rows = PackageCenter.ParseTable(table);
         Check(rows.Count == 4, "Parser liest alle Tabellenzeilen unter der Trennlinie");
+        var parsedTable = PackageCenter.ParseTableWithStatus(table);
+        Check(parsedTable.HasHeader && parsedTable.Rows.Count == rows.Count,
+            "Paket-Snapshot unterscheidet eine leere Tabelle von unlesbarer WinGet-Ausgabe");
         Check(rows[0].Id == "Microsoft.PowerToys" && rows[0].Available == "0.85.0" && rows[0].Source == "winget",
             "Spalten werden aus den Kopfzeilen-Offsets geschnitten");
         Check(rows[0].Actionable && rows[3].Actionable, "Vollstaendige IDs sind aktionierbar");
         Check(!rows[1].Actionable && !rows[2].Actionable, "Abgeschnittene IDs (U+2026) bleiben ohne Aktion");
         Check(PackageCenter.ParseTable("Es wurden keine installierten Pakete gefunden.").Count == 0,
             "Ohne Tabellenkopf werden keine Zeilen erfunden");
+        Check(PackageCenter.IsKnownEmptyResult("No applicable upgrade found.") &&
+            !PackageCenter.IsKnownEmptyResult("unexpected native error"),
+            "Bekannte leere WinGet-Ergebnisse werden von Parserausgaben ohne Tabelle unterschieden");
         Check(PackageCenter.ValidId("9NBLGGH4NNS1") && PackageCenter.ValidId("Git.Git"),
             "Uebliche Store-/Manifest-IDs sind gueltig");
         foreach (var bad in new[] { "", "a'b", "x$y", "mit\"quote", "back`tick", "endet.", new string('a', 201), "abc\u2026" })
@@ -240,6 +246,13 @@ internal static class ModuleTests
             Check(ReferenceEquals(sidebar.TemperatureCharts.ItemsSource, model.SidebarTemperatures) &&
                   ReferenceEquals(sidebar.VolumePies.ItemsSource, model.Volumes),
                 "xBar binds temperature histories and volume pie charts");
+            model.GuardianBarStatus = "Beobachtung aktiv";
+            model.PerformanceBarStatus = "Leistungsmodus aktiv";
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            var guardianText = ((TextBlock)sidebar.FindName("GuardianBarText")).Text;
+            var performanceText = ((TextBlock)sidebar.FindName("PerformanceBarText")).Text;
+            Check(guardianText == "Beobachtung aktiv" && performanceText == "Leistungsmodus aktiv",
+                "xBar Guardian and performance modules consume the shared Cockpit snapshot");
             Check(model.SidebarTemperatures[0].Trace.Count == 1 &&
                   model.SidebarTemperatures[2].NumericValue == 41d.ToString("0.0"),
                 "Temperature histories receive real CPU and SSD samples, not temperature limits");
@@ -392,7 +405,9 @@ internal static class ModuleTests
                          (sidebar.GpuWidgetToggle, sidebar.GpuChart),
                          (sidebar.TemperatureWidgetToggle, sidebar.TemperatureCharts),
                          (sidebar.NetworkWidgetToggle, sidebar.NetworkCharts),
-                         (sidebar.DrivesWidgetToggle, sidebar.DriveCharts)
+                         (sidebar.DrivesWidgetToggle, sidebar.DriveCharts),
+                         (sidebar.GuardianWidgetToggle, sidebar.GuardianWidget),
+                         (sidebar.PerformanceWidgetToggle, sidebar.PerformanceWidget)
                      })
             {
                 toggle.IsChecked = false;
@@ -405,7 +420,8 @@ internal static class ModuleTests
                 Check(new[]
                     {
                         roundtrip.SidebarWidgetCpu, roundtrip.SidebarWidgetMemory, roundtrip.SidebarWidgetGpu,
-                        roundtrip.SidebarWidgetTemperatures, roundtrip.SidebarWidgetNetwork, roundtrip.SidebarWidgetDrives
+                        roundtrip.SidebarWidgetTemperatures, roundtrip.SidebarWidgetNetwork, roundtrip.SidebarWidgetDrives,
+                        roundtrip.SidebarWidgetGuardian, roundtrip.SidebarWidgetPerformance
                     }.Count(enabled => !enabled) == 1,
                     $"Diagram group {chart.Name} configuration survives serialization");
                 toggle.IsChecked = true;
@@ -545,6 +561,13 @@ internal static class ModuleTests
             "nur gelesen, nichts installiert");
         Check(updates.All(r => r.Available.Length > 0 || !r.Actionable || updates.Count == 0),
             "Updatezeilen tragen eine Zielversion oder sind nicht aktionierbar");
+        var search = await AdminShell.RunAsync(PackageCenter.SearchScript("7-Zip"), TimeSpan.FromMinutes(5), CancellationToken.None);
+        Check(search.ExitCode == 0, $"winget search Exit {search.ExitCode}: {search.Error}");
+        var searchTable = PackageCenter.ParseTableWithStatus(search.Output);
+        Check(searchTable.HasHeader || PackageCenter.IsKnownEmptyResult(search.Output),
+            "Reale WinGet-Suche liefert eine lesbare Tabelle oder einen bekannten leeren Trefferstatus");
+        Console.WriteLine($"WINGET LIVE: search {searchTable.Rows.Count} Zeilen / {searchTable.Rows.Count(r => r.Actionable)} aktionierbar; " +
+            "nur gelesen, nichts installiert");
         return count;
     }
 

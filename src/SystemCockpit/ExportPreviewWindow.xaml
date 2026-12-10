@@ -6,7 +6,7 @@
     <Grid Margin="16">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
-            <TextBlock Text="{loc:DesktopLabel Layout.ExportHeading}" Foreground="#D45CFF" FontFamily="Consolas" FontSize="18"/>
+            <TextBlock Text="{loc:DesktopLabel Layout.ExportHeading}" Style="{StaticResource AetherPageTitle}" FontFamily="Segoe UI"/>
             <TextBlock Text="{loc:DesktopLabel Layout.ExportNotice}"
                        Foreground="#A8A4C5" TextWrapping="Wrap" Margin="0,6,0,8"/>
             <CheckBox x:Name="RedactToggle" Content="{loc:DesktopLabel Ui.Redact}" IsChecked="True"
@@ -17,8 +17,10 @@
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap"
                  AutomationProperties.Name="{loc:DesktopLabel Layout.ReportPreview}"/>
         <WrapPanel Grid.Row="2" Margin="0,10,0,0" HorizontalAlignment="Right">
-            <Button Content="{loc:DesktopLabel Layout.SaveText}" Click="SaveClicked" Margin="0,0,10,0"/>
-            <Button Content="{loc:DesktopLabel Ui.Cancel}" Click="CancelClicked"/>
+            <Button Content="{loc:DesktopLabel Layout.SaveText}" Click="SaveClicked" Margin="0,0,10,0"
+                    Style="{StaticResource AetherPrimaryButton}" IsDefault="True"/>
+            <Button Content="{loc:DesktopLabel Ui.Cancel}" Click="CancelClicked"
+                    Style="{StaticResource AetherSecondaryButton}" IsCancel="True"/>
         </WrapPanel>
     </Grid>
 </Window>

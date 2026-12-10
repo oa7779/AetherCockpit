@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('AetherUninstallTest-' + [guid]::NewGuid().ToString('N'))
 $app = Join-Path $root 'app'
 $data = Join-Path $root 'data'
+$maintenance = Join-Path $root 'programdata\AetherCockpit\Maintenance'
 $outside = Join-Path $root 'external-file.txt'
 $oldModelsEnvironment = [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'Process')
 $oldHostEnvironment = [Environment]::GetEnvironmentVariable('OLLAMA_HOST', 'Process')
@@ -13,6 +14,15 @@ $managedOllamaProcess = $null
 $foreignOllamaProcess = $null
 try {
     $source = (Resolve-Path (Join-Path $PSScriptRoot '..\build\AetherCockpit.iss')).Path
+    $setupText = Get-Content -LiteralPath $source -Raw
+    $uninstallStart = $setupText.IndexOf('procedure CurUninstallStepChanged')
+    if ($uninstallStart -lt 0) { throw 'Could not find the production uninstaller event path.' }
+    $uninstallEnd = $setupText.IndexOf('#ifdef SetupValidation', $uninstallStart)
+    if ($uninstallEnd -le $uninstallStart) { throw 'Could not isolate the production uninstaller event path.' }
+    $uninstallCode = $setupText.Substring($uninstallStart, $uninstallEnd - $uninstallStart)
+    if ($uninstallCode -match 'ExtractTemporaryFiles?\s*\(|LifecyclePreview\s*\(|RunLifecycle\s*\(') {
+        throw 'The complete uninstaller path must not depend on temporary script extraction.'
+    }
     $output = & $Compiler '/DSetupValidation' '/DSetupUninstallValidation' "/O$root" $source 2>&1
     if ($LASTEXITCODE -ne 0) { throw ($output -join "`n") }
     $setup = Join-Path $root 'AetherSetupValidation.exe'
@@ -66,6 +76,11 @@ Thread.Sleep(TimeSpan.FromMinutes(2));
     $ownedProcess = Start-Process -FilePath $fixtureExe -PassThru -WindowStyle Hidden
     $portableProcess = Start-Process -FilePath (Join-Path $portable 'SystemCockpit.exe') -PassThru -WindowStyle Hidden
     $uninstallLog = Join-Path $root 'uninstall.log'
+    New-Item -ItemType Directory -Path $maintenance -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $maintenance 'consumed-requests.json') -Value 'ledger'
+    Set-Content -LiteralPath (Join-Path $maintenance 'consumed-requests.json.lock') -Value 'lock'
+    Set-Content -LiteralPath (Join-Path $maintenance ('consumed-requests.json.' + ('a' * 32) + '.tmp')) -Value 'temporary'
+    Set-Content -LiteralPath (Join-Path $maintenance 'unrelated.txt') -Value 'must survive'
     $innoForeignAi = Join-Path $root 'inno-foreign-ai'
     $innoForeignModels = Join-Path $innoForeignAi 'models'
     New-Item -ItemType Directory -Path $innoForeignModels -Force | Out-Null
@@ -78,12 +93,19 @@ Thread.Sleep(TimeSpan.FromMinutes(2));
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     while ((Test-Path -LiteralPath $app) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
     if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $data)) { throw 'Uninstall left installation or user data directory behind.' }
+    if ((Test-Path -LiteralPath (Join-Path $maintenance 'consumed-requests.json')) -or
+        (Test-Path -LiteralPath (Join-Path $maintenance 'consumed-requests.json.lock')) -or
+        (Test-Path -LiteralPath (Join-Path $maintenance ('consumed-requests.json.' + ('a' * 32) + '.tmp'))) -or
+        !(Test-Path -LiteralPath (Join-Path $maintenance 'unrelated.txt'))) {
+        throw 'Uninstall did not remove only the known AETHER maintenance replay files.'
+    }
     $uninstallText = Get-Content -LiteralPath $uninstallLog -Raw
     if (!(Test-Path -LiteralPath (Join-Path $innoForeignModels 'foreign-model.bin')) -or
         $uninstallText -notmatch 'AETHER MODEL DATA RETAINED' -or
-        $uninstallText -notmatch 'gelöscht' -or $uninstallText -match '�' -or
+        $uninstallText -notmatch 'AETHER UNINSTALL WARNING: Ownership=unknown' -or $uninstallText -match '�' -or
         $uninstallText -match 'CategoryInfo|FullyQualifiedErrorId|Runtime error') {
-        throw 'Inno uninstall did not preserve foreign model data as a successful, clean UTF-8 result.'
+        throw ("Inno uninstall did not preserve foreign model data as a successful, clean UTF-8 result. " +
+            "Exit=$($process.ExitCode); `n" + $uninstallText)
     }
     if (!(Test-Path -LiteralPath $outside)) { throw 'External file was incorrectly removed.' }
     if (!$ownedProcess.HasExited -or $portableProcess.HasExited) { throw 'Exact-path process shutdown did not preserve unrelated portable process.' }
@@ -101,7 +123,8 @@ Thread.Sleep(TimeSpan.FromMinutes(2));
     New-Item -ItemType Directory -Path $app,$data | Out-Null
     Set-Content -LiteralPath (Join-Path $data 'keep.txt') -Value 'must survive rejected cleanup'
     $ErrorActionPreference = 'Continue'
-    $rejected = & powershell -NoProfile -File $helper -InstallDirectory $app -DataDirectory $data -ValidationRoot $root 2>&1
+    $rejected = & powershell -NoProfile -File $helper -InstallDirectory $app -DataDirectory $data `
+        -ValidationRoot $root -MaintenanceDirectory $maintenance 2>&1
     $rejectedExit = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($rejectedExit -eq 0 -or !(Test-Path -LiteralPath (Join-Path $data 'keep.txt'))) {
@@ -111,7 +134,8 @@ Thread.Sleep(TimeSpan.FromMinutes(2));
     $link = Join-Path $data 'external-link'
     $null = New-Item -ItemType Junction -Path $link -Target (Join-Path $root 'app')
     $ErrorActionPreference = 'Continue'
-    $rejected = & powershell -NoProfile -File $helper -InstallDirectory $app -DataDirectory $data -ValidationRoot $root 2>&1
+    $rejected = & powershell -NoProfile -File $helper -InstallDirectory $app -DataDirectory $data `
+        -ValidationRoot $root -MaintenanceDirectory $maintenance 2>&1
     $rejectedExit = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($rejectedExit -eq 0 -or !(Test-Path -LiteralPath (Join-Path $data 'keep.txt'))) {
@@ -173,7 +197,7 @@ Thread.Sleep(TimeSpan.FromMinutes(2));
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\build\aether-install.id') -Destination (Join-Path $app 'aether-install.id') -Force
     Set-Content -LiteralPath (Join-Path $data 'keep.txt') -Value 'fixture'
     & $helper -InstallDirectory $app -DataDirectory $data -ValidationRoot $root `
-        -LocalAiDirectory $localAi -RemoveLocalAiConfiguration
+        -MaintenanceDirectory $maintenance -LocalAiDirectory $localAi -RemoveLocalAiConfiguration
     if ((Test-Path -LiteralPath $catalogPath) -or !(Test-Path -LiteralPath $manifestBlob) -or
         !(Test-Path -LiteralPath $ownerPath) -or
         [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'Process') -ne 'C:\fixture\previous-models' -or
@@ -188,7 +212,8 @@ Thread.Sleep(TimeSpan.FromMinutes(2));
     [Environment]::SetEnvironmentVariable('OLLAMA_MODELS', $modelStore, 'Process')
     [Environment]::SetEnvironmentVariable('OLLAMA_HOST', '127.0.0.1:11434', 'Process')
     & $helper -InstallDirectory $app -DataDirectory $data -ValidationRoot $root `
-        -LocalAiDirectory $localAi -RemoveLocalAiConfiguration -RemoveLocalAiWeights
+        -MaintenanceDirectory $maintenance -LocalAiDirectory $localAi `
+        -RemoveLocalAiConfiguration -RemoveLocalAiWeights
     if (!(Test-Path -LiteralPath $metadataPath) -or (Test-Path -LiteralPath $manifestBlob) -or
         (Test-Path -LiteralPath $configBlob) -or (Test-Path -LiteralPath $layerBlob) -or
         (Test-Path -LiteralPath $ownerPath) -or (Test-Path -LiteralPath $catalogPath)) {
@@ -205,13 +230,14 @@ Thread.Sleep(TimeSpan.FromMinutes(2));
     $ErrorActionPreference = 'Continue'
     $retainedOutput = @(powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $helper `
         -InstallDirectory $app -DataDirectory $data -ValidationRoot $root `
-        -LocalAiDirectory $foreignAi -RemoveLocalAiConfiguration -RemoveLocalAiWeights 2>&1)
+        -MaintenanceDirectory $maintenance -LocalAiDirectory $foreignAi `
+        -RemoveLocalAiConfiguration -RemoveLocalAiWeights 2>&1)
     $retainedExit = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($retainedExit -ne 0 -or !(Test-Path -LiteralPath (Join-Path $foreignModels 'foreign.bin')) -or
         (Test-Path -LiteralPath (Join-Path $data 'keep.txt')) -or
         (($retainedOutput -join "`n") -notmatch 'AETHER MODEL DATA RETAINED') -or
-        (($retainedOutput -join "`n") -notmatch 'gelöscht') -or
+        (($retainedOutput -join "`n") -notmatch 'AETHER UNINSTALL WARNING: Ownership=unknown') -or
         (($retainedOutput -join "`n") -match '�')) {
         throw ("Unowned model data was not retained as a successful, UTF-8-safe uninstall outcome. " +
             "Exit=$retainedExit Output=`n" + ($retainedOutput -join "`n"))
@@ -227,7 +253,8 @@ Thread.Sleep(TimeSpan.FromMinutes(2));
     Set-Content -LiteralPath $catalogPath -Value '{}'
     $mixedOutput = @(powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $helper `
         -InstallDirectory $app -DataDirectory $data -ValidationRoot $root `
-        -LocalAiDirectory $localAi -RemoveLocalAiConfiguration -RemoveLocalAiWeights 2>&1)
+        -MaintenanceDirectory $maintenance -LocalAiDirectory $localAi `
+        -RemoveLocalAiConfiguration -RemoveLocalAiWeights 2>&1)
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $modelStore 'blobs\sha256-unknown-extra')) -or
         (Test-Path -LiteralPath (Join-Path $data 'keep.txt')) -or
         (($mixedOutput -join "`n") -notmatch 'AETHER MODEL DATA RETAINED')) {
@@ -259,15 +286,28 @@ while (true) await Task.Delay(TimeSpan.FromSeconds(1));
     & dotnet build (Join-Path $runtimeProject 'OllamaUninstallFixture.csproj') `
         --configuration Release --nologo --output $runtimeOutput
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the isolated Ollama runtime fixture.' }
-    $managedPort = 41000 + (Get-Random -Maximum 10000)
-    $foreignPort = 51000 + (Get-Random -Maximum 10000)
+    function Get-FreeLoopbackPort {
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        try {
+            $listener.Start()
+            return ([Net.IPEndPoint]$listener.LocalEndpoint).Port
+        } finally { $listener.Stop() }
+    }
+    $managedPort = Get-FreeLoopbackPort
+    do { $foreignPort = Get-FreeLoopbackPort } while ($foreignPort -eq $managedPort)
     $runtimeExe = Join-Path $runtimeOutput 'ollama.exe'
     $managedOllamaProcess = Start-Process -FilePath $runtimeExe -ArgumentList $managedPort -PassThru -WindowStyle Hidden
     $foreignOllamaProcess = Start-Process -FilePath $runtimeExe -ArgumentList $foreignPort -PassThru -WindowStyle Hidden
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     while ((!(Get-NetTCPConnection -State Listen -LocalPort $managedPort -ErrorAction SilentlyContinue) -or
         !(Get-NetTCPConnection -State Listen -LocalPort $foreignPort -ErrorAction SilentlyContinue)) -and
+        !$managedOllamaProcess.HasExited -and !$foreignOllamaProcess.HasExited -and
         [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    if ($managedOllamaProcess.HasExited -or $foreignOllamaProcess.HasExited -or
+        !(Get-NetTCPConnection -State Listen -LocalPort $managedPort -ErrorAction SilentlyContinue) -or
+        !(Get-NetTCPConnection -State Listen -LocalPort $foreignPort -ErrorAction SilentlyContinue)) {
+        throw 'Isolated Ollama process fixtures did not both reach their listener-ready state.'
+    }
     $leaseAi = Join-Path $root 'lease-ai'
     $leaseModels = Join-Path $leaseAi 'models'
     New-Item -ItemType Directory -Path $leaseModels,$app,$data -Force | Out-Null
@@ -279,13 +319,13 @@ while (true) await Task.Delay(TimeSpan.FromSeconds(1));
         schema = 1
         processId = $managedOllamaProcess.Id
         processStartTimeUtcTicks = $managedOllamaProcess.StartTime.ToUniversalTime().Ticks
-        executablePath = $managedOllamaProcess.Path
+        executablePath = $runtimeExe
         endpoint = "http://127.0.0.1:$managedPort/"
         modelStorePath = $leaseModels
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $leaseAi 'aether-ollama-runtime.json') -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $data 'keep.txt') -Value 'AETHER data must be removed'
     & $helper -InstallDirectory $app -DataDirectory $data -ValidationRoot $root `
-        -LocalAiDirectory $leaseAi
+        -MaintenanceDirectory $maintenance -LocalAiDirectory $leaseAi
     if (!$managedOllamaProcess.HasExited -or $foreignOllamaProcess.HasExited -or
         (Test-Path -LiteralPath (Join-Path $leaseAi 'aether-ollama-runtime.json')) -or
         !(Test-Path -LiteralPath (Join-Path $leaseAi 'models'))) {

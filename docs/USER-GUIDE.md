@@ -38,6 +38,26 @@ Annahme bereit. Der normale Frageablauf lädt kein Modell herunter und führt
 keine Verwaltungsaktion aus. Eine formale Claim-/Evidence-Prüfung ist keine
 allgemeine semantische Wahrheitsgarantie.
 
+Der lokale Modellmanager zeigt nur qualifizierte, ausdrücklich freigegebene
+Modelle. Die Hardware-Tier-Anzeige ist eine Kapazitätseinstufung und ersetzt
+keine Modellprüfung. In den Desktop-Einstellungen kann zwischen der
+AETHER-Core-Presence und dem geometrischen AETHER-9000-Preset gewählt werden.
+Die Presence öffnet per Klick oder Tastatur AETHER Intelligence. Bei schmalen
+Fenstern erscheint sie kompakt; ihr Kontextmenü bietet Modellstatus,
+Einrichtung und Sprachsteuerung. Die angezeigte Modellkennung bezieht sich auf
+die letzte bestätigte Antwort, nicht auf eine garantierte Modellverfügbarkeit.
+
+Die lokale deutsche Sprachausgabe ist standardmäßig ausgeschaltet. Aktivieren
+Sie sie in den Desktop-Einstellungen und wählen Sie danach „Antwort mit lokaler
+deutscher Stimme vorlesen“. AETHER liest ausschließlich die sichtbare
+Produktantwort mit einer installierten deutschen Windows-Stimme vor; es gibt
+keinen Cloud-Aufruf. Ohne passende Stimme wird eine Verfügbarkeitsmeldung
+angezeigt.
+Während der Wiedergabe zeigt die Presence den Sprechzustand. Die optionale
+Pegelanzeige verwendet die AETHER-Audiositzung und kann auch andere gleichzeitig
+abgespielte AETHER-Töne einschließen; ist keine Messung verfügbar, wird dies
+angezeigt. Die Wiedergabe kann über „Sprachausgabe stoppen“ beendet werden.
+
 Siehe [lokale Modellinstallation](INTELLIGENCE-MODEL-INSTALLATION.md) und
 [Antwortstatus und Diagnostik](INTELLIGENCE-OPERATIONS.md).
 

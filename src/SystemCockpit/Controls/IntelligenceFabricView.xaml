@@ -1,6 +1,7 @@
 <UserControl x:Class="SystemCockpit.Controls.IntelligenceFabricView"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:controls="clr-namespace:SystemCockpit.Controls"
  Background="{DynamicResource SceneBackdrop}" Foreground="{DynamicResource ModernTextPrimary}">
  <UserControl.Resources>
   <Style TargetType="TextBlock">
@@ -8,8 +9,9 @@
    <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
   <Style TargetType="Button" BasedOn="{StaticResource NeonButton}">
-   <Setter Property="Padding" Value="10,7"/>
-   <Setter Property="Margin" Value="0,3,7,3"/>
+   <Setter Property="Padding" Value="13,9"/>
+   <Setter Property="Margin" Value="0,5,8,5"/>
+   <Setter Property="MinHeight" Value="38"/>
   </Style>
   <Style TargetType="TextBox" BasedOn="{StaticResource NeonTextBox}">
    <Setter Property="FontFamily" Value="Segoe UI"/>
@@ -23,12 +25,12 @@
   </Grid.RowDefinitions>
   <Border Style="{StaticResource StatusPanel}" Padding="12">
    <StackPanel>
-    <TextBlock Text="AETHER Intelligence" FontSize="23" FontFamily="Consolas"
-               Foreground="{DynamicResource ModernAccent}"/>
-    <TextBlock Text="Lokale Untersuchung und beleggestützte Ergebnisse"
-               Margin="0,3,0,8" Foreground="{DynamicResource ModernTextSecondary}"/>
-    <TextBlock x:Name="Status" Text="Lokal · Arbeitsbereich nicht geladen · noch keine Untersuchung."
-               AutomationProperties.Name="Intelligence-Status"/>
+     <TextBlock Text="AETHER Intelligence" FontSize="23" FontFamily="Consolas"
+                Foreground="{DynamicResource ModernAccent}"/>
+     <TextBlock Text="Frage stellen · System untersuchen · verständliche Antwort erhalten"
+                Margin="0,3,0,8" Foreground="{DynamicResource ModernTextSecondary}"/>
+     <TextBlock x:Name="Status" Text="AETHER ist bereit. Die lokale KI wird vor einer Antwort mit Store, Modell und Ownership geprüft."
+                AutomationProperties.Name="Intelligence-Status"/>
    </StackPanel>
   </Border>
   <Border Grid.Row="1" Style="{StaticResource StatusPanel}" Margin="0,7,0,0" Padding="8">
@@ -45,21 +47,38 @@
      </Grid.RowDefinitions>
      <Border Style="{StaticResource AssistantPanel}" Padding="10">
       <StackPanel>
-       <TextBlock Text="Was soll AETHER untersuchen?" FontSize="17"
+       <TextBlock Text="Was möchten Sie wissen?" FontSize="19"
                   Foreground="{DynamicResource ModernAccent}"/>
        <TextBox x:Name="Question" Margin="0,8,0,2" Height="68" AcceptsReturn="True"
                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                 AutomationProperties.Name="Untersuchungsanfrage"
                 Text="Fasse den aktuellen AETHER-Systemstatus zusammen."/>
        <WrapPanel>
-        <Button x:Name="InvestigateButton" Content="Untersuchen" Click="InvestigateClicked"/>
-        <Button x:Name="CancelButton" Content="Abbrechen" Click="CancelClicked" IsEnabled="False"/>
+        <Button x:Name="InvestigateButton" Content="AETHER fragen" Click="InvestigateClicked"
+                Style="{StaticResource AetherPrimaryButton}"/>
+        <Button x:Name="CancelButton" Content="Abbrechen" Click="CancelClicked" IsEnabled="False"
+                Style="{StaticResource AetherSecondaryButton}"/>
+        <Button x:Name="StartNemotronButton" Content="Nemotron starten" Click="StartNemotronClicked"
+                IsEnabled="False" Style="{StaticResource AetherSecondaryButton}"/>
+        <Button x:Name="StopNemotronButton" Content="Nemotron stoppen" Click="StopNemotronClicked"
+                IsEnabled="False" Style="{StaticResource AetherSecondaryButton}"/>
+        <Button x:Name="SetupLocalAiButton" Content="Lokale KI einrichten" Click="SetupLocalAiClicked"
+                Visibility="Collapsed" Style="{StaticResource AetherSecondaryButton}"/>
        </WrapPanel>
+       <TextBlock x:Name="NemotronStatus" Text="Nemotron: gestoppt" TextWrapping="Wrap"
+                  Foreground="{DynamicResource ModernTextSecondary}"/>
        <StackPanel x:Name="OperationProgressPanel" Visibility="Collapsed" Margin="0,5,0,0">
-        <TextBlock x:Name="OperationPhase" Text="Bereitet Untersuchung vor."
-                   AutomationProperties.Name="Intelligence-Fortschritt"/>
-        <ProgressBar x:Name="OperationProgress" IsIndeterminate="True" Height="7"
-                     Foreground="{DynamicResource ModernAccent}" Background="#38204E" BorderThickness="0"/>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
+         <StackPanel>
+          <TextBlock x:Name="OperationPhase" Text="Bereitet Untersuchung vor."
+                     AutomationProperties.Name="Intelligence-Fortschritt"/>
+          <ProgressBar x:Name="OperationProgress" IsIndeterminate="True" Height="7"
+                       Foreground="{DynamicResource ModernAccent}" Background="#38204E" BorderThickness="0"/>
+         </StackPanel>
+         <controls:AetherActivityVisual x:Name="ActivityVisual" Grid.Column="1" Margin="8,0,0,0"
+             MotionEnabled="{Binding MotionEnabled}"/>
+        </Grid>
        </StackPanel>
       </StackPanel>
      </Border>
@@ -68,15 +87,32 @@
       <StackPanel>
        <Border Style="{StaticResource ResultPanel}" Padding="10" Margin="0,0,0,7">
         <StackPanel>
-         <TextBlock Text="SYSTEMZUSTAND" Foreground="{DynamicResource ModernAccent}"
+         <TextBlock Text="ANTWORT" Foreground="{DynamicResource ModernAccent}"
                     FontFamily="Consolas" Margin="0,0,0,5"/>
-         <TextBlock x:Name="SummaryText" Text="Noch keine Untersuchung gestartet."
+         <TextBlock x:Name="SummaryText" Text="AETHER ist bereit. Schreiben Sie oben Ihre Frage und wählen Sie „AETHER fragen“. Auch ohne geladenes Sprachmodell wird eine lokale, belegbasierte Auswertung angezeigt."
+                    TextWrapping="Wrap"
                     AutomationProperties.Name="AETHER-Zusammenfassung"/>
+         <TextBlock Text="{Binding PresenceSemanticStatus}" TextWrapping="Wrap" Margin="0,8,0,0"
+                    Foreground="{DynamicResource ModernTextSecondary}"/>
+         <TextBlock Text="{Binding PresenceAnswerSource}" TextWrapping="Wrap" Margin="0,2,0,0"
+                    Foreground="{DynamicResource ModernTextSecondary}"/>
+         <TextBlock x:Name="ModelFallbackNotice" Visibility="Collapsed"
+                    Margin="0,7,0,0" Foreground="{DynamicResource ModernTextSecondary}"
+                    TextWrapping="Wrap"
+                    Text="AETHER hat die verfügbaren Systemdaten direkt ausgewertet, weil keine verwendbare lokale KI-Antwort vorlag."/>
+         <WrapPanel Margin="0,8,0,0">
+          <Button x:Name="ReadAnswerButton" Content="Antwort mit lokaler deutscher Stimme vorlesen"
+                  Click="ReadAnswerClicked" IsEnabled="{Binding CanReadAnswer}"
+                  AutomationProperties.Name="Sichere Antwort mit lokaler deutscher Windows-Stimme vorlesen"/>
+          <Button x:Name="StopSpeechButton" Content="Sprachausgabe stoppen" Click="StopSpeechClicked"
+                  IsEnabled="False" Margin="8,0,0,0"
+                  AutomationProperties.Name="Lokale Sprachausgabe stoppen"/>
+         </WrapPanel>
         </StackPanel>
        </Border>
        <Border x:Name="FindingsPanel" Style="{StaticResource ResultPanel}" Padding="10" Margin="0,0,0,7">
         <StackPanel>
-         <TextBlock Text="BEFUNDE" Foreground="{DynamicResource ModernAccent}"
+         <TextBlock Text="WICHTIGE BEFUNDE" Foreground="{DynamicResource ModernAccent}"
                     FontFamily="Consolas" Margin="0,0,0,5"/>
          <ItemsControl x:Name="FindingsItems" AutomationProperties.Name="Belegte Befunde">
           <ItemsControl.ItemTemplate>
@@ -84,7 +120,7 @@
             <Border Style="{StaticResource AssistantPanel}" Padding="8" Margin="0,3">
              <StackPanel>
               <TextBlock Text="{Binding Proof}" Foreground="{DynamicResource ModernAccent}"/>
-              <TextBlock Text="{Binding Text}" Margin="0,3,0,0"/>
+              <TextBlock Text="{Binding Text}" Margin="0,3,0,0" TextWrapping="Wrap"/>
              </StackPanel>
             </Border>
            </DataTemplate>
@@ -92,10 +128,11 @@
          </ItemsControl>
         </StackPanel>
        </Border>
-       <Border Style="{StaticResource ResultPanel}" Padding="10" Margin="0,0,0,7">
+       <Expander x:Name="EvidenceExpander" Header="Belege anzeigen" IsExpanded="False" Margin="0,0,0,7"
+                 AutomationProperties.Name="Intelligence-Belege">
         <StackPanel>
-         <TextBlock Text="BEFUNDE · BELEGE" Foreground="{DynamicResource ModernAccent}"
-                    FontFamily="Consolas" Margin="0,0,0,5"/>
+         <Border Style="{StaticResource ResultPanel}" Padding="10">
+          <StackPanel>
          <ItemsControl x:Name="EvidenceItems" AutomationProperties.Name="Lesbare Messbelege">
           <ItemsControl.ItemTemplate>
            <DataTemplate>
@@ -121,8 +158,10 @@
                     Foreground="{DynamicResource ModernTextSecondary}"/>
          <TextBlock x:Name="StorageStatusText" Visibility="Collapsed"
                     Foreground="{DynamicResource ModernTextSecondary}"/>
+          </StackPanel>
+         </Border>
         </StackPanel>
-       </Border>
+       </Expander>
        <Border x:Name="DiagnosisPanel" Visibility="Collapsed" Style="{StaticResource ResultPanel}" Padding="10" Margin="0,0,0,7">
         <StackPanel>
          <TextBlock Text="HYPOTHESEN" Foreground="{DynamicResource ModernAccent}" FontFamily="Consolas"/>
@@ -148,14 +187,27 @@
                     Foreground="{DynamicResource ModernTextSecondary}"/>
         </StackPanel>
        </Border>
+       <Border x:Name="LimitationsPanel" Visibility="Collapsed" Style="{StaticResource ResultPanel}" Padding="10" Margin="0,0,0,7">
+        <StackPanel>
+         <TextBlock Text="EINSCHRÄNKUNGEN" Foreground="{DynamicResource ModernAccent}"
+                    FontFamily="Consolas" Margin="0,0,0,5"/>
+         <ItemsControl x:Name="LimitationsItems" AutomationProperties.Name="Datenlücken und Grenzen">
+          <ItemsControl.ItemTemplate>
+           <DataTemplate>
+            <TextBlock Text="{Binding}" Margin="0,3" TextWrapping="Wrap"/>
+           </DataTemplate>
+          </ItemsControl.ItemTemplate>
+         </ItemsControl>
+        </StackPanel>
+       </Border>
        <Border x:Name="RecommendationsPanel" Style="{StaticResource ResultPanel}" Padding="10" Margin="0,0,0,7">
         <StackPanel>
-         <TextBlock Text="EMPFEHLUNGEN" Foreground="{DynamicResource ModernAccent}"
+         <TextBlock Text="EMPFEHLUNG" Foreground="{DynamicResource ModernAccent}"
                     FontFamily="Consolas" Margin="0,0,0,5"/>
          <ItemsControl x:Name="RecommendationsItems" AutomationProperties.Name="Lesende Empfehlungen">
           <ItemsControl.ItemTemplate>
            <DataTemplate>
-            <TextBlock Text="{Binding}" Margin="0,3"/>
+            <TextBlock Text="{Binding}" Margin="0,3" TextWrapping="Wrap"/>
            </DataTemplate>
           </ItemsControl.ItemTemplate>
          </ItemsControl>
@@ -169,7 +221,7 @@
                     Text="Es wurde keine Systemänderung ausgeführt. Änderungen benötigen eine eigene Vorschau und persönliche Freigabe."/>
         </StackPanel>
        </Border>
-       <Expander Header="Technische Details" IsExpanded="False" Margin="0,7,0,0">
+       <Expander x:Name="TechnicalDetailsExpander" Header="Technische Details" IsExpanded="False" Margin="0,7,0,0">
         <StackPanel>
          <Expander Header="Laufdiagnose" IsExpanded="False">
           <TextBox x:Name="RunDiagnosticText" IsReadOnly="True" TextWrapping="Wrap"
@@ -225,6 +277,8 @@
                  Foreground="{DynamicResource ModernAccent}" FontWeight="SemiBold"/>
       <TextBlock x:Name="AutomaticModelStatus" Text="Lokale KI muss eingerichtet werden. Regelbasierter Fallback ist verfügbar."
                  Margin="0,3,0,0" TextWrapping="Wrap" AutomationProperties.Name="Automatischer Modellstatus"/>
+      <Button Content="Zentrale lokale Modellverwaltung öffnen" Click="SetupLocalAiClicked"
+              HorizontalAlignment="Left" AutomationProperties.Name="Zentrale lokale Modellverwaltung öffnen"/>
      </StackPanel>
      <DataGrid Grid.Row="2" x:Name="ModelRows" IsReadOnly="True" AutoGenerateColumns="False"
                EnableRowVirtualization="True" AutomationProperties.Name="Lokale Modellübersicht">

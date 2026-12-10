@@ -5,6 +5,7 @@ namespace SystemCockpit.Services;
 
 public sealed record CockpitSettings
 {
+    public int ConfigurationSchemaVersion { get; init; } = 1;
     public double CpuWarningC { get; init; } = 90;
     public double GpuWarningC { get; init; } = 85;
     public double StorageWarningC { get; init; } = 70;
@@ -22,6 +23,8 @@ public sealed record CockpitSettings
     public bool ExpertMode { get; init; } = true;
     // Skin der Fensteroberflaeche; wird beim Programmstart angewendet. Retro-Neon ist das Original.
     public string Skin { get; init; } = "retro-neon";
+    public string AetherPresencePreset { get; init; } = "core";
+    public bool LocalGermanSpeechEnabled { get; init; }
     public string Language { get; init; } = "de";
     public string DisplayMode { get; init; } = "auto";
     public string OverlayMonitorDeviceName { get; init; } = "";
@@ -39,6 +42,8 @@ public sealed record CockpitSettings
     public bool SidebarWidgetTemperatures { get; init; } = true;
     public bool SidebarWidgetNetwork { get; init; } = true;
     public bool SidebarWidgetDrives { get; init; } = true;
+    public bool SidebarWidgetGuardian { get; init; } = true;
+    public bool SidebarWidgetPerformance { get; init; } = true;
     public List<SidebarShortcut> SidebarShortcuts { get; init; } = [];
     public double AppOpacity { get; init; } = 1;
     public double SidebarOpacity { get; init; } = 1;
@@ -46,7 +51,26 @@ public sealed record CockpitSettings
     public bool GadgetsEnabled { get; init; }
     public List<GadgetLayout> GadgetLayouts { get; init; } = [];
     public bool BackgroundDiagnosticsEnabled { get; init; }
+    public bool GuardianWatcherEnabled { get; init; } = true;
+    public bool GuardianAetherRuntimeRecoveryEnabled { get; init; }
+    public bool GuardianAetherServerRecoveryEnabled { get; init; }
+    public string ScreensaverPerformanceMode { get; init; } = "automatic";
+    public bool ScreensaverShowFps { get; init; }
+    public bool ScreensaverLogPerformance { get; init; }
+    public bool ScreensaverMultiMonitor { get; init; } = true;
+    public bool ScreensaverLiveSystemData { get; init; } = true;
+    public bool ScreensaverReduceAnimations { get; init; }
+    public string PerformanceMode { get; init; } = "automatic";
+    public bool PerformanceFullscreenDetection { get; init; } = true;
+    public bool PerformancePauseLocalAi { get; init; } = true;
+    public bool PerformancePauseGuardianDeep { get; init; } = true;
+    public bool PerformanceReduceServerSync { get; init; } = true;
+    public bool PerformanceReduceAnimations { get; init; } = true;
+    public bool PerformanceDelayedResume { get; init; } = true;
+    public List<string> PerformanceApplications { get; init; } = [];
+    public List<string> PerformanceExclusions { get; init; } = ["chrome.exe", "msedge.exe", "firefox.exe", "vlc.exe"];
     public bool NetworkMonitorEnabled { get; init; }
+    public string StorageMonitoringMode { get; init; } = "automatic";
     public bool CaptureAtLogon { get; init; }
     public string CaptureDevice { get; init; } = "";
     public int ConnectionAlertThreshold { get; init; } = 100;
@@ -54,8 +78,12 @@ public sealed record CockpitSettings
     public int DnsFailureAlertThreshold { get; init; } = 30;
     public void Validate()
     {
+        if (ConfigurationSchemaVersion != 1)
+            throw new ArgumentException("Die AETHER-Konfigurationsversion wird nicht unterstützt.");
         if (DisplayMode is not ("auto" or "day" or "night"))
             throw new ArgumentException(DesktopUiText.Get("Settings.DisplayMode"));
+        if (AetherPresencePreset is not ("core" or "aether-9000"))
+            throw new ArgumentException("Das AETHER-Presence-Preset ist ungültig.");
         static void Range(double value, double min, double max, string name)
         {
             if (!double.IsFinite(value) || value < min || value > max)
@@ -83,6 +111,16 @@ public sealed record CockpitSettings
             throw new ArgumentException(DesktopUiText.Get("Settings.NetworkThresholds"));
         if (CaptureAtLogon && string.IsNullOrWhiteSpace(CaptureDevice))
             throw new ArgumentException(DesktopUiText.Get("Settings.CaptureInterface"));
+        if (StorageMonitoringMode is not ("automatic" or "internal" or "disabled"))
+            throw new ArgumentException("Datenträgerüberwachung muss Automatisch, Nur intern oder Deaktiviert sein.");
+        if (ScreensaverPerformanceMode is not ("automatic" or "saving" or "balanced" or "fluid"))
+            throw new ArgumentException("Bildschirmschoner-Leistung muss Automatisch, Energiesparend, Ausgewogen oder Flüssig sein.");
+        if (PerformanceMode is not ("automatic" or "manual" or "disabled"))
+            throw new ArgumentException("Leistungsmodus muss Automatisch, Nur manuell oder Deaktiviert sein.");
+        foreach (var list in new[] { PerformanceApplications, PerformanceExclusions })
+            if (list is null || list.Count > 128 || list.Any(value => string.IsNullOrWhiteSpace(value) ||
+                value.Length > 512 || value.Any(char.IsControl)))
+                throw new ArgumentException("Leistungsmodus-Anwendungslisten sind ungültig.");
         if (RecordIntervalSeconds is < 2 or > 60) throw new ArgumentException(DesktopUiText.Get("Settings.RecordInterval"));
         if (!SkinCatalog.Valid(Skin)) throw new ArgumentException(DesktopUiText.Format("Settings.UnknownSkin",
             string.Join(", ", SkinCatalog.All.Select(s => s.Id))));
@@ -121,6 +159,8 @@ public sealed record CockpitSettings
         }
         if (ManagerReportingEnabled && !ManagerClientMode)
             throw new ArgumentException(DesktopUiText.Get("Settings.ClientRequired"));
+        if (!GuardianWatcherEnabled && (GuardianAetherRuntimeRecoveryEnabled || GuardianAetherServerRecoveryEnabled))
+            throw new ArgumentException("Automatische Guardian-Wiederherstellung erfordert den aktivierten Wächter.");
         foreach (var shortcut in SidebarShortcuts)
         {
             if (shortcut is null || string.IsNullOrWhiteSpace(shortcut.Name) || shortcut.Name.Length > 80 ||
@@ -150,8 +190,20 @@ public sealed record CockpitSettings
     internal static CockpitSettings Load(string path)
     {
         if (!File.Exists(path)) return new();
-        var settings = Upgrade(JsonSerializer.Deserialize<CockpitSettings>(File.ReadAllText(path))
-            ?? throw new InvalidDataException(DesktopUiText.Get("Settings.EmptyFile")));
+        CockpitSettings decoded;
+        try
+        {
+            decoded = JsonSerializer.Deserialize<CockpitSettings>(File.ReadAllText(path))
+                ?? throw new InvalidDataException(DesktopUiText.Get("Settings.EmptyFile"));
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            var backup = path + ".invalid-" + DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss");
+            File.Copy(path, backup, overwrite: false);
+            System.Diagnostics.Trace.TraceWarning("AETHER Einstellungen konnten nicht schematisch gelesen werden; Original gesichert: {0}", backup);
+            return new();
+        }
+        var settings = Upgrade(decoded);
         settings.Validate();
         foreach (var warning in settings.OptionalFileWarnings())
             System.Diagnostics.Trace.TraceWarning("AETHER Einstellungen: {0}", warning);
@@ -160,6 +212,24 @@ public sealed record CockpitSettings
     internal static CockpitSettings Upgrade(CockpitSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        if (settings.ConfigurationSchemaVersion > 1)
+            throw new InvalidDataException("Eine neuere AETHER-Konfigurationsversion wird nicht zurückgeschrieben.");
+        settings = settings with
+        {
+            ConfigurationSchemaVersion = 1,
+            RecordIntervalSeconds = Math.Clamp(settings.RecordIntervalSeconds, 2, 60),
+            ConnectionAlertThreshold = Math.Clamp(settings.ConnectionAlertThreshold, 5, 10000),
+            SynPortAlertThreshold = Math.Clamp(settings.SynPortAlertThreshold, 5, 10000),
+            DnsFailureAlertThreshold = Math.Clamp(settings.DnsFailureAlertThreshold, 5, 10000),
+            StorageMonitoringMode = settings.StorageMonitoringMode is "automatic" or "internal" or "disabled"
+                ? settings.StorageMonitoringMode : "automatic",
+            ScreensaverPerformanceMode = settings.ScreensaverPerformanceMode is
+                "automatic" or "saving" or "balanced" or "fluid" ? settings.ScreensaverPerformanceMode : "automatic",
+            PerformanceMode = settings.PerformanceMode is "automatic" or "manual" or "disabled"
+                ? settings.PerformanceMode : "automatic",
+            AetherPresencePreset = settings.AetherPresencePreset is "core" or "aether-9000"
+                ? settings.AetherPresencePreset : "core"
+        };
         if (settings.Language == "en")
             settings = settings with { Language = "de" };
         if (settings.ManagerReportingEnabled && !settings.ManagerClientMode)

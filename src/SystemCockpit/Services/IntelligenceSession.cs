@@ -30,7 +30,10 @@ internal enum RecordingScope { Resources = 1, Processes = 2, Network = 4, Sensor
 internal sealed record RecordedProcess(string Identity, string Name, double? Cpu, double? MemoryMiB, double? ReadMiBs, double? WriteMiBs);
 internal sealed record RecordedValue(string Id, double Value, string Unit, string Source, DateTimeOffset Timestamp);
 internal sealed record ResourcePoint(DateTimeOffset Timestamp, double? Cpu, double? Ram, double? ProcessCpu, double? ProcessMemory, string? Process,
-    IReadOnlyList<RecordedProcess>? Processes = null, IReadOnlyList<RecordedValue>? Values = null);
+    IReadOnlyList<RecordedProcess>? Processes = null, IReadOnlyList<RecordedValue>? Values = null)
+{
+    public double? AvailableMemoryMb { get; init; }
+}
 internal sealed record BootObservation(string Id, DateTimeOffset Started, DateTimeOffset? Idle, int ValidSamples, string Criterion, bool Complete);
 internal sealed record IntelligenceSession(int Version, IReadOnlyList<TimelineEntry> Timeline, IReadOnlyList<IntelligenceRule> Rules,
     IReadOnlyList<BootObservation> Boots, IReadOnlyDictionary<Guid, DateTimeOffset> LastTriggered)
@@ -66,8 +69,8 @@ internal sealed record DiagnosisRecording(int Version, Guid Id, string Name, Dat
         if (Version != 1 || Id == Guid.Empty || Name is null || Profile is null || Start == default || End == default || End < Start && !ClockDiscontinuity ||
             !double.IsFinite(ElapsedMilliseconds) || ElapsedMilliseconds < 0 ||
             Samples is null || Samples.Count > 1800 || Markers is null || Markers.Count > IntelligenceModel.MaximumTimeline || Issues is null ||
-            Issues.Count > 256 || Samples.Any(s => s is null || s.Timestamp == default || !ClockDiscontinuity && (s.Timestamp < Start || s.Timestamp > End) ||
-                new[] { s.Cpu, s.Ram, s.ProcessCpu, s.ProcessMemory }.Any(v => v is { } n && (!double.IsFinite(n) || n < 0)) ||
+            Issues.Count > 256 ||             Samples.Any(s => s is null || s.Timestamp == default || !ClockDiscontinuity && (s.Timestamp < Start || s.Timestamp > End) ||
+                new[] { s.Cpu, s.Ram, s.ProcessCpu, s.ProcessMemory, s.AvailableMemoryMb }.Any(v => v is { } n && (!double.IsFinite(n) || n < 0)) ||
                 s.Processes is { } processes && (processes.Count > 16 || processes.Any(p => p is null || p.Identity is null || p.Name is null ||
                     new[] { p.Cpu, p.MemoryMiB, p.ReadMiBs, p.WriteMiBs }.Any(v => v is { } n && (!double.IsFinite(n) || n < 0)))) ||
                 s.Values is { } values && (values.Count > 32 || values.Any(v => v is null || v.Id is null || v.Source is null || v.Unit is null ||
@@ -254,7 +257,11 @@ internal sealed class IntelligenceSessionEngine
             foreach (var old in _processes.Where(p => unknown.Contains(p.Key.Pid))) current.TryAdd(old.Key, old.Value);
         _processes = current;
         var top = dashboard.Processes.Where(p => p.CpuPercent is not null).MaxBy(p => p.CpuPercent);
-        var point = new ResourcePoint(now, live.CpuPercent, live.MemoryPercent, top?.CpuPercent, top?.MemoryMb, top?.Identity.ToString());
+        double? availableMemory = double.IsFinite(live.MemoryTotalGb) && double.IsFinite(live.MemoryUsedGb) &&
+            live.MemoryTotalGb >= live.MemoryUsedGb && live.MemoryUsedGb >= 0
+                ? (live.MemoryTotalGb - live.MemoryUsedGb) * 1024 : null;
+        var point = new ResourcePoint(now, live.CpuPercent, live.MemoryPercent, top?.CpuPercent, top?.MemoryMb, top?.Identity.ToString())
+        { AvailableMemoryMb = availableMemory };
         var gap = _lastResource is { } previous && (now <= previous || now - previous > TimeSpan.FromSeconds(6));
         var clockBack = _lastResource is { } earlier && now < earlier;
         if (gap) { Mark("Gap", "Messlücke", "Keine durchgängige Ressourcenbeobachtung; Dauerschwellen zurückgesetzt.", now); _idleSamples = 0; }

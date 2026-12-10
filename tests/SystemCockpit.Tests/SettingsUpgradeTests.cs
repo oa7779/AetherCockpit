@@ -18,6 +18,22 @@ internal static class SettingsUpgradeTests
             catch (ArgumentException) { assertions++; return; }
             throw new InvalidOperationException("Invalid optional path was accepted.");
         }
+        var defaults = new CockpitSettings();
+        Check(defaults.AetherPresencePreset == "core" && !defaults.LocalGermanSpeechEnabled,
+            "The reusable presence uses its core preset and local speech remains opt-in by default.");
+        var upgradedFeatures = CockpitSettings.Upgrade(defaults with
+        {
+            AetherPresencePreset = "unknown",
+            LocalGermanSpeechEnabled = true
+        });
+        Check(upgradedFeatures.AetherPresencePreset == "core" && upgradedFeatures.LocalGermanSpeechEnabled,
+            "Invalid presence presets normalize without disabling an explicit speech preference.");
+        try
+        {
+            (defaults with { AetherPresencePreset = "unknown" }).Validate();
+            throw new InvalidOperationException("An invalid AETHER presence preset was accepted.");
+        }
+        catch (ArgumentException) { Check(true, "invalid presence preset is rejected"); }
         var directory = Path.Combine(Path.GetTempPath(), "AetherSettingsUpgrade-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
@@ -28,6 +44,12 @@ internal static class SettingsUpgradeTests
             var settingsPath = Path.Combine(directory, "settings.json");
             var profilePath = Path.Combine(directory, "desktop-defaults.json");
             var marker = Path.Combine(directory, "setup-profile.id");
+            (defaults with { AetherPresencePreset = "aether-9000", LocalGermanSpeechEnabled = true })
+                .Save(settingsPath);
+            var featurePreferences = CockpitSettings.Load(settingsPath);
+            Check(featurePreferences.AetherPresencePreset == "aether-9000" &&
+                featurePreferences.LocalGermanSpeechEnabled,
+                "The selected presence preset and explicit local speech opt-in survive settings persistence.");
             var original = new CockpitSettings
             {
                 SmartctlPath = smart, PresentMonPath = present, OuiCsvPath = oui,
@@ -55,6 +77,28 @@ internal static class SettingsUpgradeTests
                 upgraded.GadgetLayouts.Single() == original.GadgetLayouts.Single(),
                 "Unrelated preferences and negative monitor gadget positions survive upgrade");
             Check(File.ReadAllText(marker) == profile.Id, "Profile marker commits only after settings saved");
+            Check(upgraded.ConfigurationSchemaVersion == 1, "settings acquire the current migration schema");
+            var normalized = CockpitSettings.Upgrade(original with
+            {
+                ConfigurationSchemaVersion = 0,
+                RecordIntervalSeconds = 999,
+                ConnectionAlertThreshold = 1,
+                StorageMonitoringMode = "unsupported"
+            });
+            Check(normalized.ConfigurationSchemaVersion == 1 && normalized.RecordIntervalSeconds == 60 &&
+                normalized.ConnectionAlertThreshold == 5 && normalized.StorageMonitoringMode == "automatic",
+                "known outdated individual values normalize without clearing unrelated settings");
+            try
+            {
+                CockpitSettings.Upgrade(original with { ConfigurationSchemaVersion = 2 });
+                throw new InvalidOperationException("Future settings schema was downgraded.");
+            }
+            catch (InvalidDataException) { Check(true, "future settings schema is not overwritten"); }
+            File.WriteAllText(settingsPath, "{ this is not json");
+            var recovered = CockpitSettings.Load(settingsPath);
+            Check(recovered.ConfigurationSchemaVersion == 1 &&
+                Directory.GetFiles(directory, "settings.json.invalid-*").Length == 1,
+                "corrupt settings fail safe with a timestamped original rather than silent loss");
             var customized = upgraded with { SidebarWidgetMemory = true };
             customized.Save(settingsPath);
             var before = File.ReadAllBytes(settingsPath);

@@ -63,6 +63,7 @@ public static class ManagedActionTools
         "inventory" => "Inventory",
         "bitlocker-status" => "BitLocker",
         "defender-status" => "Defender",
+        "defender-quick-scan" => "DefenderScan",
         "etw-sessions" => "Etw",
         "power-status" => "Power",
         "boot-config" => "Boot",

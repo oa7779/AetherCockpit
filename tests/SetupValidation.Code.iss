@@ -6,6 +6,10 @@ var
   Index: Integer;
   OriginalPath: String;
 begin
+  if not LoadStringFromFile(ExpandConstant('{app}\ast-mode.json'), Json) or
+    (String(Json) <> '{"enabled":' + ExpandConstant('{param:TestAstExpected|false}') + '}') then
+    RaiseException('AST must be explicit, capability-only and correctly preserved through setup branches.');
+  Log('AETHER AST MODE VALIDATION PASS');
   if FileExists(ExpandConstant('{app}\screensaver-selection-probe.txt')) <> WizardIsTaskSelected('screensaver') then
     RaiseException('Optional screensaver payload does not match explicit selection.');
   Log('AETHER OPTIONAL SCREENSAVER PASS');

@@ -19,9 +19,21 @@ namespace AetherScreensaver;
 internal sealed class SaverWindow : Window
 {
     private readonly HardwareBoardView _board;
+    private readonly Grid _boardScene;
+    private readonly MainframeScene _mainframeScene = new() { Opacity = 0, Visibility = Visibility.Collapsed };
     private readonly TextBlock _status;
     private readonly TextBlock _readings;
     private readonly AnimatedBrand _brand;
+    private readonly AetherPresence _presence = new()
+    {
+        Width = 96,
+        Height = 96,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Bottom,
+        Margin = new Thickness(34),
+        Visibility = Visibility.Collapsed,
+        IsHitTestVisible = false
+    };
     private readonly CockpitModel _model = new();
     private BoardSnapshot? _hardware;
     private readonly System.Drawing.Rectangle _bounds;
@@ -33,8 +45,19 @@ internal sealed class SaverWindow : Window
     private bool _closed;
     private readonly DisplayPulse _displayPulse;
     private readonly string? _settingsIssue;
+    private SaverPerformanceProfile _performance;
+    private readonly TextBlock _performanceText = new()
+    {
+        Foreground = Brushes.LightGray, FontFamily = new FontFamily("Consolas"), FontSize = 12,
+        Visibility = Visibility.Collapsed
+    };
+    private SaverScene _currentScene = SaverScene.Motherboard;
+    private int _sceneTransition;
+    private BoardFeedFrame? _latestFrame;
+    private bool _boardNeedsUpdate;
 
-    internal SaverWindow(System.Drawing.Rectangle bounds, nint parent = 0)
+    internal SaverWindow(System.Drawing.Rectangle bounds, nint parent = 0,
+        SaverPerformanceProfile? performance = null, bool primaryMonitor = true)
     {
         _bounds = bounds; _parent = parent;
         try { _model.Settings = CockpitSettings.Load(); }
@@ -43,6 +66,9 @@ internal sealed class SaverWindow : Window
             Trace.TraceError("AETHER Schoner-Darstellungseinstellungen: {0}", ex);
             _settingsIssue = DesktopUiText.Format("Saver.SettingsUnreadable", ex.Message);
         }
+
+        _performance = performance ?? SaverPerformanceProfile.Resolve(_model.Settings, 1);
+        _presence.Preset = _model.Settings.AetherPresencePreset;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
         _backdrop = new LinearGradientBrush(new GradientStopCollection {
             new(Colors.Black, 0), new(Colors.Black, .6),
@@ -62,6 +88,7 @@ internal sealed class SaverWindow : Window
         var clock = new TextBlock { Foreground = Brushes.LightCyan, FontFamily = new FontFamily("Consolas"), FontSize = 16 };
         clock.SetBinding(TextBlock.TextProperty, new Binding(nameof(CockpitModel.SystemClock)) { Source = _model });
         header.Children.Add(clock);
+        header.Children.Add(_performanceText);
         header.MaxHeight = 110;
         Grid.SetRow(_board, 1);
         panel.Children.Add(_board);
@@ -78,7 +105,12 @@ internal sealed class SaverWindow : Window
         Grid.SetRowSpan(_neonFrame, 2);
         panel.Children.Add(_neonFrame);
         header.RenderTransform = _headerDrift;
-        Content = new AdornerDecorator { Child = panel };
+        _boardScene = panel;
+        var sceneRoot = new Grid { ClipToBounds = true };
+        sceneRoot.Children.Add(_boardScene);
+        sceneRoot.Children.Add(_mainframeScene);
+        sceneRoot.Children.Add(_presence);
+        Content = new AdornerDecorator { Child = sceneRoot };
         _displayPulse = new DisplayPulse(Dispatcher, _model, day =>
         {
             SetMotion(false);
@@ -94,6 +126,7 @@ internal sealed class SaverWindow : Window
             SystemParameters.StaticPropertyChanged += AnimationSettingsChanged;
             SetMotion(_model.MotionEnabled);
             _displayPulse.Start();
+            ApplyPerformanceProfile(_performance);
         };
         IsVisibleChanged += (_, _) => { SetMotion(_model.MotionEnabled); if (IsVisible && IsLoaded) _displayPulse.Start(); else _displayPulse.Stop(); };
         Unloaded += (_, _) => { _displayPulse.Stop(); SystemParameters.StaticPropertyChanged -= AnimationSettingsChanged; SetMotion(false); };
@@ -127,19 +160,32 @@ internal sealed class SaverWindow : Window
     internal void Present(BoardSnapshot hardware, BoardFeedFrame? frame, string status)
     {
         if (frame is not null && !BoardLiveFeed.IsFresh(frame, DateTimeOffset.UtcNow)) frame = null;
+        _latestFrame = frame;
         if (frame is not null && frame.DisplayMode != _model.Settings.DisplayMode)
         {
             _model.Settings = _model.Settings with { DisplayMode = frame.DisplayMode };
             _displayPulse.Refresh(DateTimeOffset.Now);
         }
-        if (_hardware != hardware)
+
+        if (_hardware != hardware || _boardNeedsUpdate)
         {
-            _board.Apply(hardware);
             _hardware = hardware;
+            if (_boardScene.Visibility == Visibility.Visible)
+            {
+                _board.Apply(hardware);
+                _boardNeedsUpdate = false;
+            }
+            else
+                _boardNeedsUpdate = true;
         }
-        _model.MotionEnabled = SystemParameters.ClientAreaAnimation && (frame?.Motion ?? true);
+        _model.MotionEnabled = _performance.Animate && SystemParameters.ClientAreaAnimation && (frame?.Motion ?? true);
+        _presence.State = _model.ActivityState;
+        _presence.MotionEnabled = _performance.Animate && SystemParameters.ClientAreaAnimation && (frame?.Motion ?? true);
         SetMotion(_model.MotionEnabled);
-        _board.UpdateComponentReadings(frame);
+        if (_boardScene.Visibility == Visibility.Visible)
+            _board.UpdateComponentReadings(frame);
+        else
+            _boardNeedsUpdate = true;
         _status.Text = status + (_settingsIssue is null ? "" : "\n" + _settingsIssue) +
             (hardware.Warnings.Length == 0 ? "" : "\n" + string.Join(" / ", hardware.Warnings));
         _readings.Text = frame is null
@@ -148,22 +194,129 @@ internal sealed class SaverWindow : Window
               $"UP {(frame.Upload is { } upload ? upload.ToString("0.0") : "--")} Mbit/s / CPU-TEMP {frame.Temperature}";
     }
 
+    internal void ApplyPerformanceProfile(SaverPerformanceProfile profile)
+    {
+        _performance = profile ?? throw new ArgumentNullException(nameof(profile));
+        _model.MotionEnabled = _performance.Animate && SystemParameters.ClientAreaAnimation;
+        _presence.MotionEnabled = _model.MotionEnabled;
+        _brand.DesiredFrameRate = profile.TargetFps;
+        SetMotion(_model.MotionEnabled);
+    }
+
+    internal SaverScene CurrentScene => _currentScene;
+
+    internal void SetScene(SaverScene scene, bool animate = true)
+    {
+        if (_currentScene == scene) return;
+        _currentScene = scene;
+        var transition = ++_sceneTransition;
+        var showBoard = scene == SaverScene.Motherboard;
+        var shouldAnimate = animate && IsLoaded && IsVisible && _performance.Animate &&
+            SystemParameters.ClientAreaAnimation && !_closed;
+        _presence.Visibility = showBoard ? Visibility.Collapsed : Visibility.Visible;
+        _presence.MotionEnabled = _performance.Animate && SystemParameters.ClientAreaAnimation;
+
+        if (showBoard && _boardNeedsUpdate)
+        {
+            _board.Apply(_hardware ?? SaverSession.Empty);
+            _boardNeedsUpdate = false;
+        }
+        if (showBoard) _board.UpdateComponentReadings(_latestFrame);
+
+        var boardOpacity = CaptureOpacity(_boardScene);
+        var mainframeOpacity = CaptureOpacity(_mainframeScene);
+        _boardScene.Visibility = Visibility.Visible;
+        _mainframeScene.Visibility = Visibility.Visible;
+
+        if (!shouldAnimate)
+        {
+            _boardScene.Opacity = showBoard ? 1 : 0;
+            _mainframeScene.Opacity = showBoard ? 0 : 1;
+            _boardScene.Visibility = showBoard ? Visibility.Visible : Visibility.Collapsed;
+            _mainframeScene.Visibility = showBoard ? Visibility.Collapsed : Visibility.Visible;
+            SetMotion(_model.MotionEnabled);
+            return;
+        }
+
+        var duration = TimeSpan.FromMilliseconds(850);
+        var boardFade = new DoubleAnimation(boardOpacity, showBoard ? 1 : 0, duration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        };
+        var mainframeFade = new DoubleAnimation(mainframeOpacity, showBoard ? 0 : 1, duration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        };
+        boardFade.Completed += (_, _) =>
+        {
+            if (transition != _sceneTransition) return;
+            _boardScene.BeginAnimation(UIElement.OpacityProperty, null);
+            _mainframeScene.BeginAnimation(UIElement.OpacityProperty, null);
+            _boardScene.Opacity = showBoard ? 1 : 0;
+            _mainframeScene.Opacity = showBoard ? 0 : 1;
+            _boardScene.Visibility = showBoard ? Visibility.Visible : Visibility.Collapsed;
+            _mainframeScene.Visibility = showBoard ? Visibility.Collapsed : Visibility.Visible;
+            SetMotion(_model.MotionEnabled);
+        };
+        _boardScene.BeginAnimation(UIElement.OpacityProperty, boardFade);
+        _mainframeScene.BeginAnimation(UIElement.OpacityProperty, mainframeFade);
+        SetMotion(_model.MotionEnabled);
+    }
+
+    internal void SetMainframeFrame(long frame)
+    {
+        if (!_performance.Animate || !SystemParameters.ClientAreaAnimation || !IsLoaded || !IsVisible ||
+            _mainframeScene.Visibility != Visibility.Visible) return;
+        _mainframeScene.SetFrame(frame);
+    }
+
+    private static double CaptureOpacity(UIElement element)
+    {
+        var opacity = element.Opacity;
+        element.BeginAnimation(UIElement.OpacityProperty, null);
+        element.Opacity = opacity;
+        return opacity;
+    }
+
+    internal void UpdatePerformance(SaverPerformanceSample sample, bool visible)
+    {
+        _performanceText.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (!visible) return;
+        _performanceText.Text = $"{sample.Fps:0.0} FPS / {sample.P95FrameMilliseconds:0.0} ms p95 / " +
+            $"{sample.P99FrameMilliseconds:0.0} ms p99 / " +
+            $"{sample.ProcessCpuPercent:0.0}% CPU / {sample.PrivateBytes / 1048576d:0.0} MiB / " +
+            $"RT {sample.RenderTier} / {(int)ActualWidth}x{(int)ActualHeight} / {_board.DriveCount} Laufwerke / " +
+            sample.Quality;
+    }
+
+
     private void SetMotion(bool enabled)
     {
-        enabled = enabled && !_closed && IsLoaded && IsVisible && SystemParameters.ClientAreaAnimation;
+        enabled = enabled && _performance.Animate && !_closed && IsLoaded && IsVisible &&
+            SystemParameters.ClientAreaAnimation && _boardScene.Visibility == Visibility.Visible;
         if (_motion == enabled) return;
         _motion = enabled;
         _brand.MotionEnabled = enabled;
         AetherNeonFrame.SetBreathingEnabled(_neonFrame, enabled);
         foreach (var stop in _backdrop.GradientStops)
-            stop.BeginAnimation(GradientStop.ColorProperty, enabled ? new ColorAnimation(stop.Color,
+        {
+            var animation = new ColorAnimation(stop.Color,
                 _model.IsDaytime ? Color.FromRgb(62, 92, 128) : Colors.Black, TimeSpan.FromSeconds(43 + stop.Offset * 19)) {
-                    AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
-        _headerDrift.BeginAnimation(TranslateTransform.XProperty, enabled ? new DoubleAnimation(0, 16, TimeSpan.FromSeconds(31)) {
-            AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
-        _headerDrift.BeginAnimation(TranslateTransform.YProperty, enabled ? new DoubleAnimation(0, 9, TimeSpan.FromSeconds(37)) {
-            AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
+                    AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+            Timeline.SetDesiredFrameRate(animation, _performance.TargetFps);
+            stop.BeginAnimation(GradientStop.ColorProperty, enabled ? animation : null);
+        }
+
+        var horizontal = new DoubleAnimation(0, 16, TimeSpan.FromSeconds(31)) {
+            AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+        var vertical = new DoubleAnimation(0, 9, TimeSpan.FromSeconds(37)) {
+            AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+        Timeline.SetDesiredFrameRate(horizontal, _performance.TargetFps);
+        Timeline.SetDesiredFrameRate(vertical, _performance.TargetFps);
+        _headerDrift.BeginAnimation(TranslateTransform.XProperty, enabled ? horizontal : null);
+        _headerDrift.BeginAnimation(TranslateTransform.YProperty, enabled ? vertical : null);
     }
+
 
     private void AnimationSettingsChanged(object? sender, PropertyChangedEventArgs e)
     {

@@ -25,9 +25,25 @@ public enum FabricProgressPhase
     ValidatingAnswer,
     PreparingResult
 }
+public enum FabricInferenceMilestone { RequestSent, FirstTokenReceived, LastTokenReceived, Completed, ModelReady, ResponseBodyOpened }
+public static class FabricRuntimeTimeouts
+{
+    public static TimeSpan ListenerReady { get; } = TimeSpan.FromSeconds(30);
+    public static TimeSpan ModelLoad { get; } = TimeSpan.FromSeconds(30);
+    public static TimeSpan FirstToken { get; } = TimeSpan.FromSeconds(10);
+    public static TimeSpan Generation { get; } = TimeSpan.FromSeconds(30);
+    public static TimeSpan Validation { get; } = TimeSpan.FromSeconds(30);
+    public static TimeSpan Cleanup { get; } = TimeSpan.FromSeconds(30);
+}
+public sealed class FabricRuntimeTimeoutException(string phase)
+    : TimeoutException($"AETHER Runtimephase überschritt ihr Zeitlimit: {phase}.")
+{
+    public string Phase { get; } = phase;
+}
 public enum FabricMode { Interactive, Balanced, Quality, Speed, Background, CpuOnly, LocalOnly, ExternalAllowed, Disabled }
 public enum FabricModelRole { FastAssistant, DiagnosticReasoner }
 public enum FabricProviderKind { Deterministic, Ollama, OpenAiCompatible, OnnxGenAi, WindowsMl, Cuda, DirectMl, Cpu, Nim, Mock }
+public enum FabricOllamaEndpoint { Generate, Chat }
 public enum FabricStatus { Ready, NotConfigured, NotAcquired, Unhealthy, Busy, Unsupported }
 public sealed record FabricModel(string Id, string Revision, string Family, string Quantization, string License,
     Uri Origin, string Digest, ImmutableArray<string> Languages, int DeclaredContextTokens,
@@ -39,13 +55,58 @@ public sealed record FabricModel(string Id, string Revision, string Family, stri
 }
 public sealed record FabricProviderInfo(int ApiVersion, string Id, FabricProviderKind Kind, FabricStatus Status,
     string Detail, Uri? Endpoint = null);
+public sealed record FabricProviderResponseObservation(int StatusCode, DateTimeOffset ReceivedAt);
+public sealed record FabricDeadlineObservation(string Source, string Phase, double? BudgetMilliseconds,
+    DateTimeOffset? StartedAt, DateTimeOffset? DeadlineAt, DateTimeOffset? CancelledAt,
+    bool? OuterCancellationRequested, bool? ProviderCancellationRequested);
+public sealed record FabricInferenceStreamChunk(
+    int ChunkIndex,
+    string? ModelId,
+    int ResponseCharacters,
+    bool DoneFieldObserved,
+    bool? Done,
+    string? DoneReason,
+    bool ResponseFieldObserved,
+    int ResponseBytes,
+    bool ThinkingFieldObserved,
+    int ThinkingCharacters,
+    int ThinkingBytes);
+public sealed record FabricInferenceStreamMetadata(
+    bool ResponseFieldObserved,
+    int ResponseChunkCount,
+    int ResponseCharacters,
+    int ResponseBytes,
+    string? ResponseSha256,
+    DateTimeOffset? FirstResponseAt,
+    bool ThinkingFieldObserved,
+    int ThinkingChunkCount,
+    int ThinkingCharacters,
+    int ThinkingBytes,
+    string? ThinkingSha256,
+    DateTimeOffset? FirstThinkingAt);
 public sealed record FabricRequest(int Schema, Guid Id, string Task, string Language, string Prompt,
     string PromptHash, string ModelId, int ContextTokens, int MaximumOutputTokens, int TimeoutSeconds,
-    DataClassification Classification, bool ExternalConsent = false);
+    DataClassification Classification, bool ExternalConsent = false)
+{
+    public FabricOllamaEndpoint OllamaEndpoint { get; init; } = FabricOllamaEndpoint.Generate;
+    public bool? Think { get; init; }
+    [JsonIgnore]
+    public Action<FabricInferenceMilestone, DateTimeOffset>? ObserveInferenceMilestone { get; init; }
+    [JsonIgnore]
+    public Action<FabricProviderResponseObservation>? ObserveProviderResponse { get; init; }
+    [JsonIgnore]
+    public Action<FabricInferenceStreamChunk>? ObserveStreamChunk { get; init; }
+    [JsonIgnore]
+    public Action<FabricDeadlineObservation>? ObserveDeadline { get; init; }
+}
 public sealed record FabricResponse(string ModelId, string Json, int? InputTokens, int? OutputTokens,
     double? GenerationSeconds, double? LoadSeconds, double? FirstTokenSeconds)
 {
     public string? DoneReason { get; init; }
+    public double? PromptEvaluationSeconds { get; init; }
+    public double? TotalDurationSeconds { get; init; }
+    public FabricInferenceStreamMetadata? StreamMetadata { get; init; }
+    public string? ModelReadinessObservationFailureType { get; init; }
 }
 public sealed record FabricProposal(
     [property: JsonRequired] int Schema,
@@ -91,6 +152,19 @@ public sealed record FabricEventGroup(
     [property: JsonRequired] int EventId, [property: JsonRequired] byte? Level,
     [property: JsonRequired] string? Category, [property: JsonRequired] DateTimeOffset FirstSeen,
     [property: JsonRequired] DateTimeOffset LastSeen, [property: JsonRequired] int Count);
+public sealed record FabricWindowsEventObservation(
+    [property: JsonRequired] string QueryStatus,
+    [property: JsonRequired] DateTimeOffset WindowStart,
+    [property: JsonRequired] DateTimeOffset WindowEnd,
+    [property: JsonRequired] int QueryLimit,
+    [property: JsonRequired] int? MatchingEventCountLowerBound,
+    [property: JsonRequired] bool QueryTruncated,
+    [property: JsonRequired] int? MaximumRepetitionLowerBound,
+    [property: JsonRequired] byte? HighestSeverityLevel,
+    [property: JsonRequired] ImmutableArray<FabricEventGroup> EventGroups,
+    [property: JsonRequired] bool ActiveImpactProven,
+    [property: JsonRequired] bool? AnyOpenGuardianCase,
+    [property: JsonRequired] string State);
 public sealed record FabricFinding(string Agent, Guid? Target, FabricProof Proof, string Explanation,
     ImmutableArray<Guid> Evidence, ImmutableArray<string> Missing);
 public sealed record FabricKnowledge(Guid Id, string Title, string Version, string Origin, string Text, string Digest,
@@ -170,7 +244,10 @@ public sealed record FabricRejectedClaimDiagnostic(int FindingIndex, int ClaimIn
     public string? FindingTextHash { get; init; }
 }
 
-public sealed class FabricResourceException(string message) : Exception(message) { }
+public sealed class FabricResourceException(string message, FabricResourceDecision? decision = null) : Exception(message)
+{
+    public FabricResourceDecision? Decision { get; } = decision;
+}
 
 public sealed record FabricProfileStage(string Model, int RequestedContextTokens, int Concurrency,
     int? ActualInputTokens, double Milliseconds, double? TokensPerSecond, long WorkingSetDelta,

@@ -134,6 +134,43 @@ internal static partial class Runner
             Check(response.StatusCode == HttpStatusCode.Created, "Existing report submission still uses device capability");
             reportId = (await response.Content.ReadFromJsonAsync<ReportMetadataResponse>(WebJson))!.ReportId;
         }
+        var deliveryKey = "guardian-" + Guid.NewGuid().ToString("N");
+        HealthCaseAcknowledgement firstHealth;
+        using (var response = await SendAsync(client, url, "health-cases", "POST", new CreateHealthCaseRequest
+        {
+            DeliveryKey = deliveryKey,
+            CaseId = "GDN-TEST",
+            CapturedAt = DateTimeOffset.UtcNow,
+            Category = "AETHER",
+            Severity = "High",
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                schema = 1, caseId = "GDN-TEST", symptom = "controlled health fixture",
+                effect = "verified"
+            })
+        }, bearer: deviceToken))
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            Check(response.StatusCode == HttpStatusCode.Created,
+                "Approved device can submit a bounded health case: " + response.StatusCode + " " + body);
+            firstHealth = JsonSerializer.Deserialize<HealthCaseAcknowledgement>(body, WebJson)!;
+            Check(!firstHealth.Duplicate && firstHealth.CaseId == "GDN-TEST", "New health delivery is acknowledged");
+        }
+        using (var response = await SendAsync(client, url, "health-cases", "POST", new CreateHealthCaseRequest
+        {
+            DeliveryKey = deliveryKey,
+            CaseId = "GDN-TEST",
+            CapturedAt = DateTimeOffset.UtcNow,
+            Category = "AETHER",
+            Severity = "High",
+            Payload = JsonSerializer.SerializeToElement(new { schema = 1, caseId = "GDN-TEST" })
+        }, bearer: deviceToken))
+        {
+            var duplicate = (await response.Content.ReadFromJsonAsync<HealthCaseAcknowledgement>(WebJson))!;
+            Check(response.StatusCode == HttpStatusCode.Created &&
+                duplicate.Duplicate && duplicate.ReportId == firstHealth.ReportId,
+                "Repeated delivery key returns the original health acknowledgement");
+        }
         Guid jobId;
         using (var response = await SendAsync(client, url, $"admin/management/devices/{deviceId}/jobs", "POST", new CreateManagedJobRequest("inventory"), admin))
             jobId = (await response.Content.ReadFromJsonAsync<ManagedJob>(WebJson))!.Id;

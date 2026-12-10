@@ -6,21 +6,23 @@ namespace AetherOperations.Intelligence;
 
 public sealed class AetherToolBroker(PlatformPrincipal principal)
 {
+    public const int WindowsEventQueryLimit = 128;
     public static ImmutableArray<string> AllowedActionIds { get; } =
         [PlatformActions.Get("inventory.basic").ActionId];
 
     public static ImmutableDictionary<string, ImmutableArray<string>> ReadTools { get; } =
         new Dictionary<string, ImmutableArray<string>>
         {
-            ["system.status"] = ["freeBytes", "cpuPercent", "systemErrors24h", "maximumEventRepetitions24h", "operatingSystem", "architecture", "memoryTotalBytes", "memoryAvailableBytes",
+            ["system.status"] = ["freeBytes", "cpuPercent", "systemErrors24h", "maximumEventRepetitions24h", "windowsEventObservation", "operatingSystem", "architecture", "memoryTotalBytes", "memoryAvailableBytes",
                 "operatingSystemProductName", "operatingSystemEdition", "operatingSystemVersion", "operatingSystemBuild", "operatingSystemKernelVersion",
                 "cpuName", "cpuCores", "logicalProcessors", "gpuName", "gpuVramTotalBytes", "gpuVramAvailableBytes",
                 "volumeDriveLetter", "volumeFileSystem", "volumeCapacityBytes", "volumeUsedBytes", "volumeFreeBytes", "volumeFreePercent",
-                "eventLog", "eventProvider", "eventId", "eventLevel", "eventCategory", "eventCount", "eventFirstSeen", "eventLastSeen", "physicalStorageStatus"],
+                "eventLog", "eventProvider", "eventId", "eventLevel", "eventCategory", "eventCount", "eventFirstSeen", "eventLastSeen", "physicalStorageStatus",
+                "activeNetworkAdapters", "guardianOpenCases", "guardianRecentActions", "guardianLastSummary"],
             ["device.info"] = ["operatingSystem", "architecture"],
             ["storage.status"] = ["freeBytes"],
             ["process.overview"] = ["processCount"],
-            ["events.summary"] = ["systemErrors24h", "maximumEventRepetitions24h"],
+            ["events.summary"] = ["systemErrors24h", "maximumEventRepetitions24h", "windowsEventObservation"],
             ["updates.status"] = ["updateStatus"],
             ["defender.status"] = ["defenderStatus"],
             ["network.status"] = ["activeNetworkAdapters"]
@@ -39,9 +41,13 @@ public sealed class AetherToolBroker(PlatformPrincipal principal)
             tool == "system.status" && (IsPhysicalStorageField(p.Key) || IsEventGroupField(p.Key) || IsVolumeField(p.Key))).ToImmutableDictionary();
         foreach (var (field, fact) in selected)
         {
-            if (fact.Value?.Length > (IsEventGroupField(field) ? 512 : 256) || fact.Metadata.Classification == DataClassification.Secret)
+            var maximumLength = field == "windowsEventObservation" ? 4096 :
+                IsEventGroupField(field) ? 512 : 256;
+            if (fact.Value?.Length > maximumLength || fact.Metadata.Classification == DataClassification.Secret)
                 throw new InvalidDataException("Lesequelle enthält unzulässige Felder.");
             if (IsEventGroupField(field) && fact.Value is { } value) ValidateEventGroup(value);
+            if (field == "windowsEventObservation" && fact.Value is { } observation)
+                ValidateWindowsEventObservation(observation);
             if (IsVolumeField(field) && fact.Value is { } volume) ValidateVolume(volume);
             AetherSafetyClassifier.RequireNoSecrets((fact.Value ?? "") + " " + fact.Metadata.Source + " " + fact.Metadata.Error);
         }
@@ -71,6 +77,78 @@ public sealed class AetherToolBroker(PlatformPrincipal principal)
             group.FirstSeen == default || group.LastSeen == default || group.FirstSeen > group.LastSeen)
             throw new InvalidDataException("Ungültiger Kontext einer Ereignisgruppe.");
         return group;
+    }
+
+    public static FabricWindowsEventObservation ValidateWindowsEventObservation(string value)
+    {
+        var observation = FabricJson.Parse<FabricWindowsEventObservation>(value);
+        if (observation.QueryStatus is not ("complete" or "truncated" or "unavailable") ||
+            observation.QueryLimit != WindowsEventQueryLimit ||
+            observation.WindowEnd <= observation.WindowStart ||
+            observation.WindowEnd - observation.WindowStart > TimeSpan.FromHours(24) ||
+            observation.EventGroups.IsDefault || observation.EventGroups.Length > 3 ||
+            observation.HighestSeverityLevel is not null and not (1 or 2) ||
+            observation.EventGroups.Any(group => group.Log != "System" ||
+                group.Level is not (1 or 2) || group.FirstSeen < observation.WindowStart ||
+                group.LastSeen > observation.WindowEnd || group.Count > observation.QueryLimit) ||
+            observation.ActiveImpactProven)
+            throw new InvalidDataException("Ungültiger Windows-Ereignisbeobachtungsvertrag.");
+
+        var expectedState = observation.QueryStatus switch
+        {
+            "unavailable" => "unentscheidbar",
+            _ when observation.MatchingEventCountLowerBound is > 0 => "beobachten",
+            _ when observation.QueryStatus == "complete" &&
+                observation.MatchingEventCountLowerBound == 0 => "normal",
+            _ => "unentscheidbar"
+        };
+        if (observation.State != expectedState ||
+            observation.QueryStatus == "complete" &&
+                (observation.QueryTruncated || observation.MatchingEventCountLowerBound is null or < 0 or > WindowsEventQueryLimit) ||
+            observation.QueryStatus == "truncated" &&
+                (!observation.QueryTruncated || observation.MatchingEventCountLowerBound != WindowsEventQueryLimit + 1) ||
+            observation.QueryStatus == "unavailable" &&
+                (observation.QueryTruncated || observation.MatchingEventCountLowerBound is not null ||
+                 observation.MaximumRepetitionLowerBound is not null || !observation.EventGroups.IsEmpty) ||
+            observation.MaximumRepetitionLowerBound is < 1 or > WindowsEventQueryLimit ||
+            observation.MatchingEventCountLowerBound == 0 && observation.MaximumRepetitionLowerBound is not null ||
+            observation.MatchingEventCountLowerBound == 0 &&
+                (observation.HighestSeverityLevel is not null || !observation.EventGroups.IsEmpty) ||
+            observation.MatchingEventCountLowerBound > 0 && observation.MaximumRepetitionLowerBound is null ||
+            observation.QueryStatus == "unavailable" && observation.HighestSeverityLevel is not null)
+            throw new InvalidDataException("Windows-Ereignisbeobachtung widerspricht ihrem Querystatus.");
+
+        return observation;
+    }
+
+    public static string DescribeWindowsEventObservation(FabricWindowsEventObservation observation)
+    {
+        var window = "Systemprotokoll, letzte 24 Stunden";
+        if (observation.QueryStatus == "unavailable")
+            return $"{window}: Abfrage nicht verfügbar; Zustand unentscheidbar, keine Aussage über das Fehlen von Ereignissen.";
+        if (observation.MatchingEventCountLowerBound == 0)
+            return $"{window}: keine passenden kritischen oder Fehlerereignisse; Abfrage vollständig.";
+
+        var count = observation.QueryTruncated
+            ? $"mindestens {observation.MatchingEventCountLowerBound}"
+            : observation.MatchingEventCountLowerBound!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var repetition = observation.MaximumRepetitionLowerBound is { } maximum
+            ? observation.QueryTruncated
+                ? $" höchste beobachtete Wiederholung mindestens {maximum}"
+                : $" höchste Wiederholung {maximum}"
+            : "";
+        var limit = observation.QueryTruncated
+            ? $"; Abfragegrenze {observation.QueryLimit} erreicht"
+            : "";
+        var impact = observation.ActiveImpactProven
+            ? " aktive Auswirkung belegt"
+            : " aktive Auswirkung nicht belegt";
+        var groups = observation.EventGroups.IsEmpty ? "" :
+            "; häufige Gruppen: " + string.Join(", ", observation.EventGroups.Select(group =>
+                $"{group.Provider} (ID {group.EventId}, " +
+                $"{(observation.QueryTruncated ? "mindestens " : "")}{group.Count})"));
+        return $"{window}: {count} passende kritische oder Fehlerereignisse{repetition}{limit}; " +
+            $"Zustand beobachten{groups};{impact}.";
     }
 
     public static FabricVolume ValidateVolume(string value)

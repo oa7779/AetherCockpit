@@ -2,6 +2,29 @@
 
 Neueste Version zuerst. Fachanleitungen stehen in `docs`.
 
+## 0.9.0-beta.1 — öffentliche Beta, Veröffentlichung vorbereitet
+
+- Eigener Maintenance-Service mit virtuellem Dienstkonto, begrenztem
+  authentifiziertem IPC und eigenem Runtime-Worker.
+- Manifestgebundene Programmdateien, Startup-Healthcheck vor dem
+  Upgrade-Commit und verifizierte Wiederherstellung beim Updatefehler.
+- Konsistenter ImagePath-Vertrag im Client: derselbe reine EXE-Pfad ist mit
+  und ohne äußere Quotes zulässig; zusätzliche Argumente und Fremdpfade nicht.
+- Kanonische Runtime-Dateiauflösung und Windows-PowerShell-5.1-kompatible
+  Manifestverarbeitung; UTF-8-Manifestwriter ohne BOM.
+- Maintenance-Testfixture verwendet ihren Apphost auch bei DLL-gehostetem
+  Teststart, statt versehentlich den dotnet-Host als Worker zu starten.
+- Optionaler lokaler AST-/ARIA-Connector: explizite Discovery, gegenseitig
+  bestätigtes Pairing, bestehende ARIA-Anmeldung und geschützter Schlüsselspeicher,
+  fünf authentifizierte Statusabfragen, Audit und beidseitiger Widerruf.
+  Standalone bleibt Standard; Setup `-AST` oder `/AST` erteilt kein Vertrauen.
+- Verständlicher eingeschränkter Intelligence-Modus ohne mitgeliefertes
+  Sprachmodell; manuelle Cockpit- und Guardian-Funktionen bleiben verfügbar.
+- Setup, Portable und optionaler Server mit SHA-256-Prüfsummen.
+  Windows-Binärdateien derzeit nicht code-signiert; keine SignPath-Signierung.
+- Keine RC-/Produktionsfreigabe und keine neue pauschale Modell- oder
+  Typed-Action-Freigabe.
+
 ## 0.7.0-beta.55 — aktueller Installations-Korrekturstand
 
 - Der Local-AI-Assistent akzeptiert nach einer Deinstallation erhaltene,

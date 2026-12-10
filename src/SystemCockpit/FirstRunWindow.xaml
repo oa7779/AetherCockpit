@@ -7,14 +7,8 @@
         WindowStartupLocation="CenterScreen" Background="{DynamicResource WindowBackdrop}" Foreground="#E1EAF7"
         FontFamily="Segoe UI" Icon="Assets/aether.ico">
     <Window.Resources>
-        <Style TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource GlossButton}"/>
-            <Setter Property="Foreground" Value="#DCEAF7"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorder}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+        <Style TargetType="Button" BasedOn="{StaticResource NeonButton}">
             <Setter Property="Padding" Value="16,9"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="FontFamily" Value="Consolas"/>
         </Style>
         <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#E1EAF7"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
     </Window.Resources>

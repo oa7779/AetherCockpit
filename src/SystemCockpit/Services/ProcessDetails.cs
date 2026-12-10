@@ -84,6 +84,22 @@ internal static class ProcessInspector
         return found;
     }
 
+    internal static IReadOnlySet<int>? HungProcessIds()
+    {
+        var hung = new HashSet<int>();
+        EnumCallback callback = (hwnd, _) =>
+        {
+            if (IsWindowVisible(hwnd) && IsHungAppWindow(hwnd) &&
+                GetWindowThreadProcessId(hwnd, out var owner) != 0 && owner > 0)
+                hung.Add(owner);
+            return true;
+        };
+        if (EnumWindows(callback, IntPtr.Zero)) return hung;
+        Trace.TraceWarning("Guardian-Anwendungsreaktion nicht messbar: EnumWindows schlug fehl (Win32 {0}).",
+            Marshal.GetLastWin32Error());
+        return null;
+    }
+
     internal static async Task<ProcessActionResult> CloseAsync(ProcessIdentity identity, IntPtr window, CancellationToken token)
     {
         var actions = ProcessActions.Create();
@@ -104,7 +120,7 @@ internal static class ProcessInspector
         return result;
     }
     private delegate bool EnumCallback(IntPtr hwnd, IntPtr parameter);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumCallback callback, IntPtr parameter);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumWindows(EnumCallback callback, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
