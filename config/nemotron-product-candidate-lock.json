@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "candidateId": "nemotron-3-nano-30b-a3b-q4km",
+  "qualificationStatus": "CANDIDATE ACCEPTED FOR AETHER V2 QUALIFICATION",
+  "model": {
+    "name": "NVIDIA Nemotron 3 Nano 30B-A3B",
+    "file": "NVIDIA-Nemotron-3-Nano-30B-A3B-Q4_K_M.gguf",
+    "bytes": 22421827488,
+    "sha256": "0f111a0d49777a2a0178758b1aee14e5365c495987499401ef3ebe87754322a8"
+  },
+  "runtime": {
+    "name": "llama.cpp",
+    "build": "b12631",
+    "commit": "e300919cc704ddde3a8a8346a8714f57eeeee71b"
+  }
+}

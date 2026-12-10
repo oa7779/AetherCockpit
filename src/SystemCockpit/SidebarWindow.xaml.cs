@@ -68,6 +68,8 @@ public partial class SidebarWindow : Window
                 TemperatureWidgetToggle.IsChecked = _settings.SidebarWidgetTemperatures;
                 NetworkWidgetToggle.IsChecked = _settings.SidebarWidgetNetwork;
                 DrivesWidgetToggle.IsChecked = _settings.SidebarWidgetDrives;
+                GuardianWidgetToggle.IsChecked = _settings.SidebarWidgetGuardian;
+                PerformanceWidgetToggle.IsChecked = _settings.SidebarWidgetPerformance;
                 OpacitySlider.Value = _settings.SidebarOpacity;
                 if (!remembered && _settings.SidebarMonitorDeviceName.Length > 0)
                 {
@@ -156,6 +158,8 @@ public partial class SidebarWindow : Window
                 TemperatureWidgetToggle.IsChecked = _settings.SidebarWidgetTemperatures;
                 NetworkWidgetToggle.IsChecked = _settings.SidebarWidgetNetwork;
                 DrivesWidgetToggle.IsChecked = _settings.SidebarWidgetDrives;
+                GuardianWidgetToggle.IsChecked = _settings.SidebarWidgetGuardian;
+                PerformanceWidgetToggle.IsChecked = _settings.SidebarWidgetPerformance;
                 OpacitySlider.Value = _settings.SidebarOpacity;
                 UpdateAutoHideAvailability();
             }
@@ -229,7 +233,9 @@ public partial class SidebarWindow : Window
             SidebarWidgetGpu = GpuWidgetToggle.IsChecked == true,
             SidebarWidgetTemperatures = TemperatureWidgetToggle.IsChecked == true,
             SidebarWidgetNetwork = NetworkWidgetToggle.IsChecked == true,
-            SidebarWidgetDrives = DrivesWidgetToggle.IsChecked == true
+            SidebarWidgetDrives = DrivesWidgetToggle.IsChecked == true,
+            SidebarWidgetGuardian = GuardianWidgetToggle.IsChecked == true,
+            SidebarWidgetPerformance = PerformanceWidgetToggle.IsChecked == true
         };
         _model.Settings = _settings;
         SaveSettings();

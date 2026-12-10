@@ -4,3 +4,10 @@
 docs/MILESTONE-0-CLOSURE-REPORT.md -text
 docs/RC-SOURCE-READING-MANIFEST.md -text
 tools/PresentMon-LICENSE.txt -text
+
+# Local AI contracts, locks and reports are hash-bound evidence.
+artifacts/*.json -text whitespace=cr-at-eol
+artifacts/*.jinja -text whitespace=cr-at-eol
+artifacts/*.md -text whitespace=cr-at-eol
+config/integrations/ast-hr-hub.json -text
+tests/SystemCockpit.Tests/QwenGoldenHarnessContractTests.cs -text

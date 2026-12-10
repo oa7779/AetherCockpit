@@ -13,7 +13,6 @@ internal sealed class ManagedClientWorker(ILogger<ManagedClientWorker> logger) :
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(2) };
     private readonly string _pendingPath = Path.Combine(ClientConfiguration.Root, "pending-result.json");
     private DateTimeOffset _nextReport;
-    private DateTimeOffset _nextDnsCheck;
     private static string Version => Assembly.GetExecutingAssembly()
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "unknown";
 
@@ -24,7 +23,7 @@ internal sealed class ManagedClientWorker(ILogger<ManagedClientWorker> logger) :
             try
             {
                 var config = await ClientConfiguration.LoadAsync(stoppingToken);
-                var status = await SendAsync<ManagedDeviceStatus>(config, "management/heartbeat",
+                _ = await SendAsync<ManagedDeviceStatus>(config, "management/heartbeat",
                     new HeartbeatRequest(Version, config.AllowChanges, config.AllowAutoRepair), stoppingToken)
                     ?? throw new InvalidDataException("The server did not return client status.");
                 if (File.Exists(_pendingPath))
@@ -46,19 +45,12 @@ internal sealed class ManagedClientWorker(ILogger<ManagedClientWorker> logger) :
                     var action = ManagedActionCatalog.Get(claim.Job.ActionId);
                     ManagedActionResult result;
                     var latestConfig = await ClientConfiguration.LoadAsync(stoppingToken);
-                    var latestStatus = await SendAsync<ManagedDeviceStatus>(latestConfig, "management/heartbeat",
-                        new HeartbeatRequest(Version, latestConfig.AllowChanges, latestConfig.AllowAutoRepair), stoppingToken)
-                        ?? throw new InvalidDataException("Missing execution permission status.");
                     if (latestConfig.DeviceId != config.DeviceId || latestConfig.ServerUrl != config.ServerUrl ||
-                        action.ChangesSystem && (!latestConfig.AllowChanges || !latestStatus.Policy.AllowChanges) ||
-                        claim.Job.Automatic && (!action.CanAutoRepair || action.Id != "dns-cache-clear" ||
-                            !latestConfig.AllowAutoRepair || !latestStatus.Policy.AllowAutoRepair || !await DnsHealthAsync(stoppingToken)))
-                        result = new ManagedActionResult(-1, "Execution declined: local/server permission or DNS repair evidence no longer applies.", false);
+                        action.ChangesSystem || claim.Job.Automatic)
+                        result = new ManagedActionResult(-1,
+                            "Execution declined: managed-server jobs are read-only; system changes require local user approval.", false);
                     else
-                        result = claim.Job.ActionId == "windows-update-install"
-                            ? await ManagedActionRunner.RunUpdateAsync(claim.Job.Update ??
-                                throw new InvalidDataException("An exact approved update identity is missing."), stoppingToken)
-                            : await ManagedActionRunner.RunAsync(action, stoppingToken);
+                        result = await ManagedActionRunner.RunAsync(action, stoppingToken);
                     var completion = new CompleteManagedJobRequest(claim.ClaimToken, result.ExitCode, result.Output, result.Truncated);
                     pending = pending with { Result = completion };
                     await SavePendingAsync(pending, stoppingToken);
@@ -76,16 +68,6 @@ internal sealed class ManagedClientWorker(ILogger<ManagedClientWorker> logger) :
                     await SendAsync<JsonElement>(config, "reports",
                         new { capturedAt = DateTimeOffset.UtcNow, report = report.RootElement }, stoppingToken);
                     _nextReport = DateTimeOffset.UtcNow.AddMinutes(30);
-                }, stoppingToken);
-                await ObserveAsync("DNS assistant", async () =>
-                {
-                    if (!config.AllowChanges || !config.AllowAutoRepair || !status.Policy.AllowChanges ||
-                        !status.Policy.AllowAutoRepair || DateTimeOffset.UtcNow < _nextDnsCheck) return;
-                    var health = await DnsHealthAsync(stoppingToken);
-                    _nextDnsCheck = DateTimeOffset.UtcNow.AddMinutes(30);
-                    if (health)
-                        await SendAsync<ManagedJob>(config, "management/auto-repair",
-                            new AutoRepairRequest(true, true), stoppingToken);
                 }, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
@@ -112,15 +94,6 @@ internal sealed class ManagedClientWorker(ILogger<ManagedClientWorker> logger) :
     private static bool IsRecoverable(Exception ex) => ex is HttpRequestException or IOException or JsonException or
         System.Security.Cryptography.CryptographicException or InvalidOperationException or ArgumentException or
         UnauthorizedAccessException or System.ComponentModel.Win32Exception or OperationCanceledException or KeyNotFoundException;
-
-    private static async Task<bool> DnsHealthAsync(CancellationToken token)
-    {
-        var result = await ManagedActionRunner.RunAsync(ManagedActionCatalog.Get("dns-health"), token);
-        if (result.ExitCode != 0 || result.Truncated)
-            throw new InvalidDataException("DNS assistant did not produce a complete result.");
-        using var json = JsonDocument.Parse(result.Output);
-        return json.RootElement.GetProperty("needsRepair").GetBoolean();
-    }
 
     private async Task<T?> SendAsync<T>(ClientConfiguration config, string path, object? body, CancellationToken token)
     {

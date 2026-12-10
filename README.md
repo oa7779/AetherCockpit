@@ -246,36 +246,57 @@ Der erste Weg soll ins AETHER Cockpit führen, um beantworten zu können:
 
 **Genau dafür baue ich AETHER.**
 
-## AETHER 0.7.0 Beta 55
+## AETHER 0.9.0 Beta 1
 
-Beta 55 ist der aktuelle öffentliche AETHER-Stand. Zusätzlich zum Beta-54-
-Produktumfang korrigiert er die erneute Einrichtung, wenn aus einer
-vorherigen sicheren Deinstallation nur Ollama-Metadaten erhalten blieben.
+`0.9.0-beta.1` ist das aktuelle öffentliche Beta-Releaseziel, kein Release
+Candidate und keine Produktionsfreigabe. Der Stand ergänzt den vorhandenen
+Cockpit-Umfang um den eigenen Maintenance-Service, manifestgebundene
+Programmdateien sowie Startup-Healthcheck und Rollback beim Produktupdate.
+Die lokale Dienstidentität akzeptiert denselben reinen EXE-Pfad mit oder
+ohne äußere Anführungszeichen; Fremdpfade und zusätzliche Argumente bleiben
+abgelehnt.
 
-Die Builds sind unsigniert. Hardware- und Sensorabdeckung hängen vom
-jeweiligen Gerät, Treiber und Windows-System ab.
+Die Windows-Binärdateien dieser Beta sind derzeit nicht code-signiert.
+Prüfsummen für die veröffentlichten Artefakte sind in `SHA256SUMS.txt`
+enthalten. Hardware- und Sensorabdeckung hängen vom jeweiligen Gerät,
+Treiber und Windows-System ab. Die Beta enthält keine neue pauschale
+Modell- oder Typed-Action-Freigabe.
+
+Intelligence nutzt vorhandene freigegebene lokale Provider und kennzeichnet
+regelbasierte Antworten ohne Sprachmodell. Modellgewichte sind nicht enthalten;
+manuelle Funktionen bleiben ohne KI verfügbar. Guardian liefert Zustände,
+Diagnosen und Fälle; noch nicht qualifizierte Trace-Funktionen bleiben gesperrt.
+
+Standalone bleibt Standard. Optional ermöglicht Setup mit `-AST` (auch `/AST`)
+die lokale AST-/ARIA-Koppelung. Unter **Einstellungen > AST / ARIA** kann auch
+eine bestehende Installation bewusst gekoppelt werden. Erforderlich sind die
+Bestätigung des Windows-Benutzers und ein persönlich angemeldeter, berechtigter
+ARIA-Administrator. Nur fünf feste Statusabfragen sind freigegeben, keine
+Fernadministration. [Vertrag und Grenzen](docs/AST-ARIA-LOCAL-INTEGRATION.md).
+
+Einzelheiten stehen in den [Release Notes](docs/RELEASE-NOTES-0.9.0-beta.1.md).
 
 ## Download
 
 ### Setup
 
-[AETHER-0.7.0-beta.55-Setup-win-x64.exe](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Setup-win-x64.exe)
+[AETHER-0.9.0-beta.1-Setup-win-x64.exe](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Setup-win-x64.exe)
 
 ### Portable
 
-[AETHER-0.7.0-beta.55-Portable-win-x64.zip](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Portable-win-x64.zip)
+[AETHER-0.9.0-beta.1-Portable-win-x64.zip](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Portable-win-x64.zip)
 
 Das Archiv vollständig in einen eigenen Ordner entpacken. DLLs, Runtime
 und Begleitdateien bleiben zusammen.
 
 ### Server
 
-[AETHER-0.7.0-beta.55-Server-win-x64.zip](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Server-win-x64.zip)
+[AETHER-0.9.0-beta.1-Server-win-x64.zip](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Server-win-x64.zip)
 
 Der Server ist für den Betrieb eines einzelnen PCs nicht erforderlich.
 
-- [Beta-55-Release](https://github.com/oa7779/AetherCockpit/releases/tag/v0.7.0-beta.55)
-- [SHA256SUMS.txt](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/SHA256SUMS.txt)
+- [0.9-Beta-Release nach Veröffentlichung](https://github.com/oa7779/AetherCockpit/releases/tag/v0.9.0-beta.1)
+- [SHA256SUMS.txt](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/SHA256SUMS.txt)
 
 Vor dem Start Herkunft und SHA-256-Prüfsumme kontrollieren. Schutzfunktionen
 wegen einer Warnung nicht deaktivieren.

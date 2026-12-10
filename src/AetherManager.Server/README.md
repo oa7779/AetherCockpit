@@ -3,12 +3,12 @@
 Separate .NET-10-API mit HTTPS-Webverwaltung für Geräteanmeldung,
 manuelle Freigabe, Diagnoseberichte, Heartbeats, feste Verwaltungsaufträge
 und Audit. Das Cockpit-Setup installiert diesen Server nicht.
-Für AETHER Beta 55 ist der Server optional. Der Einzelplatzbetrieb und die
+Für AETHER 0.9.0 Beta 1 ist der Server optional. Der Einzelplatzbetrieb und die
 qualifizierte lokale Phi-Inferenz benötigen ihn nicht. Serverseitige
 Modellinferenz ist in diesem Stand deaktiviert.
 Das Serverpaket enthält einen gesondert zu bestätigenden Dienstassistenten.
-Der separate Serverstand wird zusammen mit Beta 55 als
-`AETHER-0.7.0-beta.55-Server-win-x64.zip` bereitgestellt. Dienstinstallation
+Der separate Serverstand wird zusammen mit 0.9 Beta 1 als
+`AETHER-0.9.0-beta.1-Server-win-x64.zip` bereitgestellt. Dienstinstallation
 und Start erfolgen erst im optionalen, ausdrücklich bestätigten Assistenten.
 Zertifikat, DNS und Firewall werden nicht automatisch eingerichtet.
 Updates erfordern vorheriges Entfernen des Dienstes; die Deinstallation

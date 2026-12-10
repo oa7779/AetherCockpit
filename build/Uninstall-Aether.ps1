@@ -1,8 +1,13 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$InstallDirectory,
     [string]$DataDirectory,
+    [string]$ProgramsDirectory,
     [string]$ValidationRoot = '',
     [string]$LocalAiDirectory = '',
+    [string]$MaintenanceDirectory = '',
+    [string]$MaintenanceServiceStatePath = '',
+    [string]$MaintenanceServiceDataDirectory = '',
+    [switch]$MaintenanceServiceOnly,
     [switch]$InspectRecoveryDirectory,
     [switch]$RemoveLocalAiConfiguration,
     [switch]$RemoveLocalAiWeights
@@ -52,6 +57,160 @@ function Assert-NoLinks([string]$Directory) {
             throw "Remove the link manually before uninstalling; cleanup will not follow it: $($item.FullName)"
         }
         if ($item.PSIsContainer) { Assert-NoLinks $item.FullName }
+    }
+}
+
+function Remove-AetherMaintenanceReplayState([string]$Directory) {
+    $expectedDirectory = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) `
+        'AetherCockpit\Maintenance'
+    if ($ValidationRoot) {
+        $validationRootPath = [IO.Path]::GetFullPath($ValidationRoot).TrimEnd('\')
+        if (!$MaintenanceDirectory) {
+            throw 'Isolated uninstall validation requires a dedicated maintenance directory.'
+        }
+        $resolvedDirectory = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
+        if (!$resolvedDirectory.StartsWith($validationRootPath + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Validation maintenance directory must be a dedicated child of the validation root.'
+        }
+    } else {
+        if ($MaintenanceDirectory) {
+            throw 'A maintenance directory override is allowed only for isolated validation.'
+        }
+        $resolvedDirectory = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
+        if (!$resolvedDirectory.Equals($expectedDirectory, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Maintenance cleanup is restricted to the AETHER ProgramData directory.'
+        }
+    }
+
+    $current = $resolvedDirectory
+    while ($current) {
+        if (Test-Path -LiteralPath $current) {
+            $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Maintenance cleanup path must not contain links: $current"
+            }
+            if ($current.Equals($resolvedDirectory, [StringComparison]::OrdinalIgnoreCase) -and
+                !$item.PSIsContainer) {
+                throw 'Maintenance cleanup target must be a directory.'
+            }
+        }
+        $parent = Split-Path $current -Parent
+        if (!$parent -or $parent -eq $current) { break }
+        $current = $parent
+    }
+    if (!(Test-Path -LiteralPath $resolvedDirectory -PathType Container)) { return }
+
+    $removed = 0
+    foreach ($item in Get-ChildItem -LiteralPath $resolvedDirectory -Force) {
+        $knownReplayFile = $item.Name -in @('consumed-requests.json', 'consumed-requests.json.lock') -or
+            $item.Name -match '^consumed-requests\.json\.[0-9a-f]{32}\.tmp$'
+        if (!$knownReplayFile) { continue }
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Maintenance replay state is not a regular file: $($item.FullName)"
+        }
+        Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop
+        $removed++
+    }
+    if ($removed) { Write-Output "AETHER maintenance replay state removed: $removed known file(s)." }
+}
+
+function Remove-AetherMaintenanceService([string]$Install) {
+    $registration = $null
+    if ($ValidationRoot) {
+        if (!$MaintenanceServiceStatePath) { return }
+        $root = [IO.Path]::GetFullPath($ValidationRoot).TrimEnd('\')
+        $statePath = [IO.Path]::GetFullPath($MaintenanceServiceStatePath).TrimEnd('\')
+        if (!$statePath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Isolierter Maintenance-Service-Zustand muss innerhalb des Uninstall-Fixtures liegen.'
+        }
+        if (!(Test-Path -LiteralPath $statePath -PathType Leaf)) { return }
+        $registration = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -ErrorAction Stop
+    } else {
+        $registration = Get-CimInstance Win32_Service -Filter "Name='AetherMaintenanceService'" `
+            -ErrorAction Stop
+        if (!$registration) { return }
+    }
+
+    $expectedCommand = '"' + (Join-Path $Install `
+        'AetherMaintenanceService\AetherMaintenanceService.exe') + '"'
+    if (![string]$registration.PathName -or
+        !([string]$registration.PathName).Equals($expectedCommand, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Der registrierte AETHER Maintenance Service gehört nicht exakt zu dieser Installation; nichts entfernt.'
+    }
+    if ($ValidationRoot) {
+        $registration.State = 'Stopped'
+        $registration | Add-Member -MemberType NoteProperty -Name Installed -Value $false -Force
+        $json = $registration | ConvertTo-Json -Depth 6
+        [IO.File]::WriteAllText($statePath, $json, $utf8NoBom)
+        return
+    }
+
+    $serviceExe = Join-Path $Install 'AetherMaintenanceService\AetherMaintenanceService.exe'
+    if (!(Test-Path -LiteralPath $serviceExe -PathType Leaf)) {
+        throw 'Maintenance-Service-Programmdatei fehlt; Dienst wird zum Schutz fremder Registrierung nicht entfernt.'
+    }
+    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($serviceExe)
+    if ($version.ProductName -ne 'AETHER Maintenance Service' -or
+        $version.CompanyName -ne 'Olaf Weins' -or
+        $registration.StartName -ne 'NT SERVICE\AetherMaintenanceService' -or
+        $registration.DisplayName -ne 'AETHER Maintenance Service') {
+        throw 'Maintenance-Service-Identität stimmt nicht mit dem AETHER-Vertrag überein; nichts entfernt.'
+    }
+    $service = Get-Service -Name 'AetherMaintenanceService' -ErrorAction Stop
+    if ($service.Status.ToString() -ne 'Stopped') {
+        Stop-Service -InputObject $service -ErrorAction Stop
+        $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped,
+            [TimeSpan]::FromSeconds(30))
+    }
+    & "$env:WINDIR\System32\sc.exe" delete AetherMaintenanceService | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'AETHER Maintenance Service konnte nicht entfernt werden.' }
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        $remaining = Get-CimInstance Win32_Service -Filter "Name='AetherMaintenanceService'" `
+            -ErrorAction Stop
+        if (!$remaining) { return }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'AETHER Maintenance Service ist nach dem Löschbefehl weiterhin registriert.'
+}
+
+function Remove-AetherMaintenanceLedger {
+    if ($ValidationRoot) {
+        if (!$MaintenanceServiceDataDirectory) { return }
+        $root = [IO.Path]::GetFullPath($ValidationRoot).TrimEnd('\')
+        $directory = [IO.Path]::GetFullPath($MaintenanceServiceDataDirectory).TrimEnd('\')
+        if (!$directory.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Isoliertes Maintenance-Service-Datenverzeichnis muss innerhalb des Uninstall-Fixtures liegen.'
+        }
+    } else {
+        if ($MaintenanceServiceDataDirectory) {
+            throw 'Maintenance-Service-Datenverzeichnis kann nur im isolierten Test überschrieben werden.'
+        }
+        $directory = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) `
+            'AetherCockpit\MaintenanceService'
+    }
+    if (!(Test-Path -LiteralPath $directory -PathType Container)) { return }
+    $current = $directory
+    while ($current) {
+        if (Test-Path -LiteralPath $current) {
+            $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Maintenance-Service-Datenpfad darf keine Links enthalten: $current"
+            }
+        }
+        $parent = Split-Path $current -Parent
+        if (!$parent -or $parent -eq $current) { break }
+        $current = $parent
+    }
+    foreach ($item in Get-ChildItem -LiteralPath $directory -Force) {
+        $knownFile = $item.Name -in @('maintenance-ledger.json', 'maintenance-ledger.json.lock',
+            'maintenance-ipc-diagnostics.json') -or
+            $item.Name -match '^maintenance-(ledger|ipc-diagnostics)\.json\.[0-9a-f]{32}\.tmp$'
+        if (!$knownFile) { continue }
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Maintenance-Service-Ledger ist keine reguläre Datei: $($item.FullName)"
+        }
+        Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop
     }
 }
 
@@ -333,6 +492,50 @@ function Stop-AetherManagedOllama([string]$LocalAiRoot, [string]$ModelsDirectory
     Remove-Item -LiteralPath $leasePath -Force
 }
 
+function Remove-AetherInstalledOllama([string]$LocalAiRoot, [string]$ModelsDirectory, $Owner) {
+    $installRecordPath = Join-Path $LocalAiRoot 'aether-ollama-install.json'
+    if (!(Test-Path -LiteralPath $installRecordPath -PathType Leaf)) { return }
+    try {
+        $recordItem = Get-Item -LiteralPath $installRecordPath -Force -ErrorAction Stop
+        if (($recordItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $recordItem.Length -gt 4096) {
+            Write-Output 'AETHER UNINSTALL WARNING: Ollama-Installationsnachweis ist kein reguläres, kleines Dateiobjekt.'
+            return
+        }
+        $record = Get-Content -LiteralPath $installRecordPath -Raw | ConvertFrom-Json -ErrorAction Stop
+        $executable = [IO.Path]::GetFullPath([string]$record.executablePath)
+        $expectedRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\Ollama')).TrimEnd('\')
+        $programRoot = [IO.Path]::GetFullPath((Split-Path $executable -Parent)).TrimEnd('\')
+        if ([int]$record.schema -ne 1 -or !$programRoot.Equals($expectedRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            Write-Output 'AETHER UNINSTALL WARNING: Ollama-Installationspfad ist nicht eindeutig AETHER zugeordnet.'
+            return
+        }
+        $signature = Get-AuthenticodeSignature -LiteralPath $executable
+        if ($signature.Status -ne 'Valid' -or [string]$signature.SignerCertificate.Subject -notmatch 'Ollama,? Inc\.') {
+            Write-Output 'AETHER UNINSTALL WARNING: Ollama-Programmdatei konnte nicht dem offiziellen Signierer zugeordnet werden.'
+            return
+        }
+    } catch {
+        Write-Output "AETHER UNINSTALL WARNING: Ollama-Installationsnachweis konnte nicht sicher gelesen werden. $($_.Exception.Message)"
+        return
+    }
+    if ($Owner.previousModelsEnvironment) {
+        Write-Output 'AETHER UNINSTALL WARNING: Vorhandener Benutzer-Ollama-Store belegt mögliche Fremdnutzung; Programmdateien bleiben erhalten.'
+        return
+    }
+    $remaining = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $_.ExecutablePath -and [IO.Path]::GetFullPath([string]$_.ExecutablePath).Equals(
+            $executable, [StringComparison]::OrdinalIgnoreCase)
+    })
+    if ($remaining.Count) {
+        Write-Output 'AETHER UNINSTALL WARNING: Ollama-Programm ist noch in Fremdnutzung; Programmdateien bleiben erhalten.'
+        return
+    }
+    Assert-NoLinks $programRoot
+    Remove-Item -LiteralPath $programRoot -Recurse -Force
+    Remove-Item -LiteralPath $installRecordPath -Force
+    Write-Output 'AETHER-INSTALLED OLLAMA PROGRAM REMOVED'
+}
+
 if ($InspectRecoveryDirectory) {
     $install = Assert-DedicatedDirectory $InstallDirectory ''
     if ([IO.Path]::GetFileName($install) -ne 'AETHER System Control') {
@@ -359,7 +562,8 @@ $install = Assert-DedicatedDirectory $InstallDirectory 'aether-install.id'
 $data = [IO.Path]::GetFullPath($DataDirectory).TrimEnd('\')
 if ($ValidationRoot) {
     $root = [IO.Path]::GetFullPath($ValidationRoot).TrimEnd('\')
-    if ([IO.Path]::GetFileName($root) -notlike 'AetherUninstallTest-*' -or
+    if (([IO.Path]::GetFileName($root) -notlike 'AetherUninstallTest-*' -and
+        [IO.Path]::GetFileName($root) -notlike 'AetherLifecycleTest-*') -or
         !$install.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -or
         !$data.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Validation may only clean dedicated children of an AetherUninstallTest fixture.'
@@ -371,6 +575,15 @@ elseif (!$data.Equals((Join-Path $env:LOCALAPPDATA 'AetherCockpit'), [StringComp
 $data = Assert-DedicatedDirectory $data ''
 Assert-NoLinks $install
 if (Test-Path -LiteralPath $data) { Assert-NoLinks $data }
+if ($MaintenanceServiceOnly -and !$ValidationRoot) {
+    throw 'Maintenance-Service-Only ist ausschließlich im isolierten Uninstall-Test erlaubt.'
+}
+Remove-AetherMaintenanceService $install
+Remove-AetherMaintenanceLedger
+if ($MaintenanceServiceOnly) {
+    Write-Output 'AETHER MAINTENANCE SERVICE UNINSTALL FIXTURE PASS'
+    exit 0
+}
 if ($LocalAiDirectory -and !$ValidationRoot) {
     throw 'A local AI directory override is allowed only for isolated validation.'
 }
@@ -428,7 +641,25 @@ if ($RemoveLocalAiConfiguration) {
         }
     }
 }
+if ($ProgramsDirectory) {
+    if ($ValidationRoot) {
+        $programs = [IO.Path]::GetFullPath($ProgramsDirectory).TrimEnd('\')
+        $validationRootPath = [IO.Path]::GetFullPath($ValidationRoot).TrimEnd('\')
+        if (!$programs.StartsWith($validationRootPath + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Validation Start Menu directory must be a dedicated child of the validation root.'
+        }
+    }
+    $startMenuHelper = Join-Path $install 'Repair-AetherStartMenu.ps1'
+    if (!(Test-Path -LiteralPath $startMenuHelper -PathType Leaf)) {
+        throw 'AETHER Start Menu migration helper is missing.'
+    }
+    & $startMenuHelper -ProgramsDirectory $ProgramsDirectory -InstallDirectory $install
+    if (!$?) { throw 'AETHER Start Menu cleanup failed.' }
+}
 Stop-AetherManagedOllama $localAiRoot $modelStore
+if ($RemoveLocalAiConfiguration -and $ownership) {
+    Remove-AetherInstalledOllama $localAiRoot $modelStore $ownership
+}
 if (!$ValidationRoot) {
     $serviceHelper = Join-Path $install 'Manage-ClientService.ps1'
     if (Test-Path -LiteralPath $serviceHelper -PathType Leaf) {
@@ -484,6 +715,13 @@ if (!$ValidationRoot) {
         Remove-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop' -Name 'SCRNSAVE.EXE' -ErrorAction Stop
     }
 }
+if ($MaintenanceDirectory) {
+    $maintenanceDirectory = $MaintenanceDirectory
+} else {
+    $maintenanceDirectory = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) `
+        'AetherCockpit\Maintenance'
+}
+Remove-AetherMaintenanceReplayState $maintenanceDirectory
 if (Test-Path -LiteralPath $data) {
     Remove-OwnedContents $data
     Remove-Item -LiteralPath $data -Force

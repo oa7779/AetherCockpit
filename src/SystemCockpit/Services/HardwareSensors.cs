@@ -47,7 +47,9 @@ public sealed class HardwareSensors : IDisposable
             IsMemoryEnabled = true,
             IsMotherboardEnabled = true,
             IsControllerEnabled = true,
-            IsStorageEnabled = true
+            // LibreHardwareMonitor discovers and updates every storage device in one unfiltered
+            // provider. That can touch optical/removable media before AETHER can classify it.
+            IsStorageEnabled = false
         };
         try
         {

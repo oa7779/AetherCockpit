@@ -23,20 +23,23 @@ public partial class HardwareBoardView
         new(_boardOriginX + _boardScale * (.72 * u - .72 * v),
             285 + _boardScale * (.30 * u + .38 * v - z));
 
-    internal static Rect DriveSlot(int index) => new(580 + index % 4 * 94, 40 + index / 4 * 118, 80, 100);
+    internal static Rect DriveSlot(int index) =>
+        new(58 + index % 6 * 205, index / 6 * 82, 190, 70);
+    internal static Rect IsometricDriveSlot(int index) =>
+        new(580 + index % 4 * 94, 40 + index / 4 * 118, 80, 100);
     internal Rect BoardSurface { get; private set; }
 
     private static SolidColorBrush Ink(string color) => new((Color)ColorConverter.ConvertFromString(color));
+    private string ThemeAccentHex() => !SkinCatalog.IsModern &&
+        TryFindResource("ButtonBorderAlt") is SolidColorBrush themeAccent
+            ? themeAccent.Color.ToString()
+            : TryFindResource("ModernAccent") is SolidColorBrush accent
+                ? accent.Color.ToString() : "#24FFE3";
 
     private void DrawBoard(BoardSnapshot snapshot)
     {
         var storage = Find("storage");
         DriveCount = storage.Devices.Count(IsDrive);
-        if (SkinCatalog.IsModern)
-        {
-            DrawModernSchema(snapshot);
-            return;
-        }
         var depth = Math.Max(560, 65 + Math.Ceiling(DriveCount / 4.0) * 118);
         BoardSurface = new(0, 0, DriveCount > 0 ? 960 : 620, depth);
         _boardOffsetX = Math.Max(0, depth - 560) * .72;
@@ -60,14 +63,16 @@ public partial class HardwareBoardView
         if (_screensaverLayout && _viewportAspect > 0)
             BoardCanvas.Height = Math.Max(BoardCanvas.Height, BoardCanvas.Width / _viewportAspect);
         PrepareSky(groundTop);
-        Text("AETHER / VIRTUAL HARDWARE", 32, 24, "#24FFE3", 23, 950);
+        var themeAccent = ThemeAccentHex();
+        Text("AETHER / SYSTEM BOARD · SCHEMATIC", 32, 24, themeAccent, 23, 950);
         Text(snapshot.Board, 32, 57, "#AFBED5", 14, 1050);
-        Text("ISOMETRIC SERVICE DRAWING  /  REV. 1986", 32, groundTop + 260, "#73658F", 13, 800);
-        Box(0, 0, BoardSurface.Width, depth, -8, 8, "#231049", "#23EFFF");
+        Text("Boardgeometrie schematisch · Komponenten nur bei Windows-Nachweis", 32, 78, "#AFBED5", 11, 1050);
+        Text("AETHER / DIAGNOSTIC BOARD", 32, groundTop + 260, "#73658F", 13, 800);
+        Box(0, 0, BoardSurface.Width, depth, -8, 8, "#101722", themeAccent);
         Face([Project(8, 8), Project(BoardSurface.Width - 8, 8), Project(BoardSurface.Width - 8, depth - 8),
-            Project(8, depth - 8)], DataContext is CockpitModel { IsDaytime: true } ? "#253B58" : "#000000", "#7960D9");
+            Project(8, depth - 8)], DataContext is CockpitModel { IsDaytime: true } ? "#253B58" : "#071019", "#7960D9");
         Route([Project(0, 0), Project(BoardSurface.Width, 0), Project(BoardSurface.Width, depth),
-            Project(0, depth), Project(0, 0)], "#23EFFF", snapshot.Devices.Length > 0, "board-neon-rim");
+            Project(0, depth), Project(0, 0)], themeAccent, snapshot.Devices.Length > 0, "board-neon-rim");
         Route([Project(8, 8, 2), Project(BoardSurface.Width - 8, 8, 2), Project(BoardSurface.Width - 8, depth - 8, 2),
             Project(8, depth - 8, 2), Project(8, 8, 2)], "#B354FF", false, "component-rim:board-inner");
         for (var lane = 0; lane < 14; lane++)
@@ -76,6 +81,7 @@ public partial class HardwareBoardView
             Route([Project(u, 24, 1), Project(u, 235, 1), Project(320, 235, 1),
                 Project(320, 520, 1)], "#49327C", false);
         }
+        DrawSubstrateFeatures(themeAccent);
         foreach (var (u, v) in new[] { (20.0, 20.0), (BoardSurface.Width - 20, 20), (20, depth - 20), (BoardSurface.Width - 20, depth - 20) })
             Disc(u, v, 2, 8, "#08101E", "#94B8BC");
 
@@ -134,7 +140,7 @@ public partial class HardwareBoardView
         }
         // Empty sockets are board furniture, never an assertion of installed hardware.
         for (var slot = 0; slot < 3; slot++)
-            Box(128, 335 + slot * 58, 350, 12, 1, 7, "#18252F", "#657B8D");
+            Box(128, 335 + slot * 58, 350, 12, 1, 7, "#18252F", "#657B8D", tag: "pcie-slot");
         if (gpu.Devices.Count > 0)
         {
             Box(119, 318, 12, 94, 5, 74, "#68818C", "#C4D7DC", gpu, "gpu-bracket");
@@ -199,6 +205,9 @@ public partial class HardwareBoardView
             Disc(u, 285, 16, 7, "#AFC7CB", "#D7EBEA");
             Segment(Project(u - 4, 285, 16), Project(u + 4, 285, 16), "#436B70", 1);
         }
+        foreach (var point in new[] { (82.0, 240.0), (350, 272), (506, 360), (510, 492) })
+            Disc(point.Item1, point.Item2, 4, 3.5, "#101722", themeAccent, tag: "sensor-testpoint");
+        Text("TP / DIAG", Project(70, 218, 5).X, Project(70, 218, 5).Y, themeAccent, 8, 75);
         // Callouts stay unprojected so type names and status remain readable.
         Callout(cpu, anchors["cpu"], 320, 105);
         Callout(ram, anchors["ram"], 840, 105);
@@ -230,6 +239,43 @@ public partial class HardwareBoardView
         DrawSynthwaveLandscape(groundTop);
     }
 
+    private void DrawSubstrateFeatures(string themeAccent)
+    {
+        Text("VRM / POWER · SCHEMATIC", Project(20, 96, 3).X, Project(20, 96, 3).Y,
+            "#AFC0D0", 8, 145);
+        for (var phase = 0; phase < 4; phase++)
+        {
+            var u = 30 + phase * 25;
+            Box(u, 125, 17, 18, 2, 8, "#19232E", themeAccent, tag: "board-vrm-choke");
+            Box(u + 2, 128, 13, 12, 10, 3, "#25303D", "#A9BCCB", tag: "board-vrm-core");
+        }
+
+        Text("DIMM / BOARD SLOTS", Project(362, 35, 3).X, Project(362, 35, 3).Y,
+            "#AFC0D0", 8, 155);
+        for (var slot = 0; slot < 4; slot++)
+        {
+            var u = 370 + slot * 24;
+            Box(u, 42, 15, 205, 1, 4, "#101722", "#586B7A", tag: "dimm-slot");
+            for (var contact = 0; contact < 8; contact++)
+                Segment(Project(u + 2 + contact * 1.5, 245, 2),
+                    Project(u + 3 + contact * 1.5, 245, 2), "#C1A669", 1);
+        }
+
+        Text("M.2 / BOARD CONNECTOR", Project(500, 416, 3).X, Project(500, 416, 3).Y,
+            "#AFC0D0", 8, 160);
+        for (var slot = 0; slot < 2; slot++)
+        {
+            var v = 438 + slot * 25;
+            Box(500, v, 90, 12, 1, 5, "#111A24", themeAccent, tag: "m2-slot");
+            Box(584, v + 3, 5, 6, 6, 2, "#C1A669", "#D7C48D", tag: "m2-contact");
+        }
+
+        Text("CHIPSET POSITION · SCHEMATIC", Project(490, 493, 3).X, Project(490, 493, 3).Y,
+            "#AFC0D0", 8, 170);
+        Box(486, 510, 48, 34, 1, 8, "#111A24", themeAccent, tag: "chipset-package");
+        Box(494, 516, 32, 20, 9, 3, "#1B2631", "#8FA6B4", tag: "chipset-die");
+    }
+
     private static bool IsSolidState(BoardDevice device) =>
         device.Name.Contains("NVMe", StringComparison.OrdinalIgnoreCase) ||
         device.Name.Contains("SSD", StringComparison.OrdinalIgnoreCase);
@@ -245,7 +291,7 @@ public partial class HardwareBoardView
         {
             var device = drives[index];
             var group = storage with { Devices = new[] { device } };
-            var slot = DriveSlot(index);
+            var slot = IsometricDriveSlot(index);
             var u = slot.X; var v = slot.Y;
             if (Find("controller").Devices.Count > 0)
                 Route([Project(u, v + 80, 1), Project(565, v + 80, 1), Project(565, 300, 1),
@@ -445,9 +491,10 @@ public partial class HardwareBoardView
         BoardCanvas.Children.Add(plane);
     }
 
-    private void Disc(double u, double v, double z, double radius, string fill, string stroke, BoardGroup? group = null) =>
+    private void Disc(double u, double v, double z, double radius, string fill, string stroke,
+        BoardGroup? group = null, string? tag = null) =>
         Face(Enumerable.Range(0, 25).Select(i => Project(u + radius * Math.Cos(i * Math.PI / 12),
-            v + radius * Math.Sin(i * Math.PI / 12), z)).ToArray(), fill, stroke, group);
+            v + radius * Math.Sin(i * Math.PI / 12), z)).ToArray(), fill, stroke, group, tag);
 
     private void Box(double u, double v, double w, double d, double z, double h, string fill, string stroke, BoardGroup? group = null, string? tag = null)
     {
@@ -481,14 +528,17 @@ public partial class HardwareBoardView
         if (animate || tag == "board-neon-rim" || tag?.StartsWith("component-rim:", StringComparison.Ordinal) == true)
         {
             line.Points.Freeze();
-            foreach (var (spread, opacity) in new[] { (14.0, .20), (6.0, .40) })
+            var halos = _screensaverLayout
+                ? new[] { (14.0, .20), (6.0, .40) }
+                : new[] { (8.0, .04), (3.0, .12) };
+            foreach (var (spread, opacity) in halos)
             {
                 var halo = new Polyline { Points = line.Points, Stroke = line.Stroke,
                     StrokeThickness = line.StrokeThickness + spread, Opacity = opacity,
                     IsHitTestVisible = false, Tag = "neon-halo:" + tag };
                 BoardCanvas.Children.Add(halo);
             }
-            line.Opacity = .95;
+            line.Opacity = _screensaverLayout ? .95 : .72;
         }
         if (animate)
         {

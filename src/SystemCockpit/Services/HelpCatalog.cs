@@ -15,6 +15,30 @@ public static class HelpCatalog
 
     private static IReadOnlyList<HelpTopic> Build() =>
     [
+        new("Problemlösung", "Mein PC ist langsam oder reagiert nicht richtig",
+            "Unter Wartung „Rechnerproblem untersuchen“ auswählen. AETHER prüft zunächst lesend CPU, RAM, Prozesse, " +
+            "Datenträger, Netzwerk, Geräte, Dienste und begrenzte Windows-Ereignisse. Keine Reparatur und kein Neustart startet automatisch. " +
+            "Danach können nur begründete DISM-/SFC-Prüfungen einzeln bestätigt werden. Die Konsole zeigt den aktuellen Schritt; " +
+            "technische Ausgabe bleibt im selben Vorgang nachvollziehbar. Ein Exitcode allein ist kein Gesundheitsnachweis.",
+            "pc langsam windows hängt reagiert nicht leistung assitent dism sfc"),
+        new("Problemlösung", "Netzwerk, Programme, Speicher und Windows-Fehler eingrenzen",
+            "Unter Wartung → Rechnerproblem untersuchen die passende Kategorie wählen. Netzwerk trennt Adapter, IP, Gateway und DNS; " +
+            "Programmprobleme ordnen Prozesse, Ressourcen und Anwendungsereignisse ein; Speicherplatz prüft Volumes vor der separaten sicheren Cleaner-Vorschau; " +
+            "Windows-Fehler korrelieren begrenzte Ereignisse mit Gerät, Dienst, Speicher und Ressourcen. Keine Kategorie setzt Adapter zurück, beendet fremde Prozesse oder löscht Dateien automatisch. " +
+            "Ein einzelner Befund ist noch keine Ursache. Nur begründete nächste Schritte und bewusst bestätigte Aktionen werden angeboten.",
+            "netzwerk internet wlan dns gateway programm hängt app startet nicht speicherplatz voll windows fehler"),
+        new("Problemlösung", "AETHER funktioniert nicht oder System für Support analysieren",
+            "Unter Wartung → Rechnerproblem untersuchen „AETHER funktioniert nicht richtig“ beziehungsweise „System für Support analysieren“ wählen. " +
+            "AETHER prüft vorhandene Prozess-, Dienst-, Ereignis-, Netzwerk- und Schutzbelege und erstellt einen datensparsamen Guardian-Fall. " +
+            "Tokens, Gerätezertifikate und Secrets erscheinen nicht im normalen Status. Ohne Zentralverwaltung bleiben Fall und lokale Selbstheilung verfügbar; die Übertragung erfolgt nicht automatisch. " +
+            "Bei unklarem Ergebnis wird Unterstützung mit Belegen, bereits ausgeführten Schritten und Wirkung empfohlen.",
+            "aether funktioniert nicht guardian runtime manager support analyse zusammenfassung daten datenschutz"),
+        new("Zentralverwaltung", "Diesen Rechner mit dem AETHER Manager verbinden",
+            "Unter Verwaltung → Zentralverwaltung die Adresse manuell eingeben oder die sichere lokale Erkennung starten. " +
+            "Verbindung prüfen, einmaligen Enrollment-Code eingeben, Rechner registrieren und auf Administratorfreigabe warten. " +
+            "Der Mitarbeiter muss keine Serverdatei oder interne Geräte-ID kennen. Nach Freigabe prüft „Status aktualisieren“ die Verbindung. " +
+            "Guardian und AETHER Hilfe verwenden sie nur für Remoteeskalation; lokale Funktionen bleiben ohne Manager verfügbar.",
+            "manager server verbinden enrollment zentrale verwaltung gerät freigabe eskalation"),
         new("AETHER Intelligence", "Lokale Untersuchung und beleggestützte Planung",
             "AETHER Intelligence über die Übersicht öffnen. Arbeitsbereich bewusst laden und die explizite Testgruppe lesend untersuchen. " +
             "Belege, regelbasierte Agenten, Quellen und offene Ursachen stehen im selben Arbeitsbereich. " +
@@ -105,10 +129,10 @@ public static class HelpCatalog
             "5. Änderungen in Bereinigung, Systemverwaltung oder Wartung erst nach Vorschau freigeben.\n" +
             "Ausnahme: Die freie Expertenkonsole startet eingegebene Befehle mit Enter direkt.",
             "start einführung überblick grundlagen uac administrator"),
-        new("Erste Schritte", "Desktop-Gadgets, Transparenz und Tray",
-            "Das Tray-Symbol öffnet Desktop / Transparenz / Parameter. Diagrammgruppen wählen und Hauptfenster, xBar und Gadgets " +
-            "getrennt auf 20–100 Prozent Deckkraft einstellen. Gadgets am Titel verschieben; sie liegen hinter normalen Fenstern auf der Explorer-Ebene.\n" +
-            "X blendet das Hauptfenster nur aus. Im Tray Gadgets minimieren, wiederherstellen oder schließen; " +
+        new("Erste Schritte", "xBar-Module, Transparenz und Tray",
+            "Das Tray-Symbol öffnet Desktop / Transparenz / Parameter. Diagrammgruppen wählen und Hauptfenster, xBar und vorhandene Desktopmodule " +
+            "getrennt auf 20–100 Prozent Deckkraft einstellen. Desktopmodule am Titel verschieben; sie liegen hinter normalen Fenstern auf der Explorer-Ebene.\n" +
+            "X blendet das Hauptfenster nur aus. Im Tray xBar minimieren, wiederherstellen oder schließen; " +
             "AETHER vollständig beenden beendet auch die Hintergrundarbeit. Anmeldestart verlangt eine genehmigte erhöhte Aufgabe " +
             "und zuvor manuell bestätigte EULA.",
             "desktop gadget transparenz deckkraft opacity tray autostart taskleiste uhr minimieren"),

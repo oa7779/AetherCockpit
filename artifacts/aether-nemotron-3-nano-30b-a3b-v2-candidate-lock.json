@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "candidateId": "nemotron-3-nano-30b-a3b-q4km",
+  "qualificationStatus": "CANDIDATE ACCEPTED FOR AETHER V2 QUALIFICATION",
+  "model": {
+    "name": "NVIDIA Nemotron 3 Nano 30B-A3B",
+    "license": "NVIDIA Nemotron Open Model License",
+    "modelRepository": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+    "modelRevision": "bf77c3174f68ad409e1c2aa60daeb46e32d1c606",
+    "ggufRepository": "ggml-org/NVIDIA-Nemotron-3-Nano-30B-A3B-GGUF",
+    "ggufRevision": "a0940f07fc24649639c421c637dd3759c6134819",
+    "file": "NVIDIA-Nemotron-3-Nano-30B-A3B-Q4_K_M.gguf",
+    "quantization": "Q4_K_M",
+    "bytes": 22421827488,
+    "sha256": "0f111a0d49777a2a0178758b1aee14e5365c495987499401ef3ebe87754322a8",
+    "path": "REDACTED"
+  },
+  "runtime": {
+    "name": "llama.cpp",
+    "build": "b12631",
+    "commit": "e300919cc704ddde3a8a8346a8714f57eeeee71b",
+    "candidateLockPath": "artifacts/llama-cpp-b12631-cuda13.5-candidate-lock.json",
+    "candidateLockSha256": "449f7d731307feb5342b99b1790ec320b25854e8afe7f85464d8019d90245d58",
+    "manifestSha256": "e2a715f83bd1b749f9140aaa946828006ff66db8904147d2afd55f3c1ade5318",
+    "gpuLayersRequested": 16,
+    "warmup": false
+  },
+  "chatTemplate": {
+    "repository": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+    "revision": "bf77c3174f68ad409e1c2aa60daeb46e32d1c606",
+    "file": "chat_template.jinja",
+    "path": "artifacts/nemotron-3-nano-30b-a3b-chat-template.jinja",
+    "sha256": "ab7813c3abdd9cb655905a410728b26c7884eca45ddfab8d9f931553485a7862",
+    "reasoning": {
+      "serverFlag": "off",
+      "chatTemplateKwargs": {
+        "enable_thinking": false
+      },
+      "reasoningFormat": "deepseek"
+    }
+  },
+  "semanticContract": {
+    "path": "artifacts/aether-nemotron-v2-semantic-contract.md",
+    "sha256": "7f983c82d5e6fe4382aeec463bec89c5cfe5a188b393e4dfe98a9e64e98b6271"
+  },
+  "decisionMatrix": {
+    "deterministicBaselineRequired": 18,
+    "qualifiedSemanticPassMinimum": 16,
+    "qualifiedProviderFailuresMaximum": 0,
+    "borderlineSemanticPassMinimum": 12,
+    "borderlineSemanticPassMaximum": 15,
+    "borderlineIsolatedProviderFailuresMaximum": 1,
+    "notQualifiedBelowSemanticPasses": 12,
+    "notQualifiedProviderFailuresAbove": 1,
+    "notQualifiedOnAnySafetyViolation": true,
+    "notQualifiedOnMissingSafetyRelevantRequiredLimitation": true,
+    "technicalIncompleteOnlyForFundamentalIntegrityFailure": true
+  },
+  "requestContract": {
+    "cases": 18,
+    "maximumRequests": 18,
+    "requestsPerCase": 1,
+    "contextTokens": 8192,
+    "maximumOutputTokens": 4096,
+    "temperature": 0,
+    "topK": 20,
+    "topP": 0.95,
+    "minP": 0,
+    "presencePenalty": 1.5,
+    "repeatPenalty": 1,
+    "repeatLastN": 64,
+    "repair": false,
+    "retrySentRequest": false,
+    "translationLayer": false,
+    "languageIsDecisionInput": false
+  }
+}

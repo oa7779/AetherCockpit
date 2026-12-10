@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Net;
@@ -17,6 +18,29 @@ using SystemCockpit.Services;
 
 internal static class IntelligenceFabricTests
 {
+    private sealed class PendingSpeechOutput : IAetherGermanSpeechOutput
+    {
+        public event EventHandler? Started;
+        private readonly TaskCompletionSource _completion = new();
+        private CancellationTokenRegistration _registration;
+        internal string? Text { get; private set; }
+        internal bool Disposed { get; private set; }
+
+        public Task SpeakAsync(string text, CancellationToken token)
+        {
+            Text = text;
+            _registration = token.Register(() => _completion.TrySetCanceled(token));
+            Started?.Invoke(this, EventArgs.Empty);
+            return _completion.Task;
+        }
+
+        public void Dispose()
+        {
+            _registration.Dispose();
+            Disposed = true;
+        }
+    }
+
     private sealed class Source : IAetherObservationSource
     {
         public int Reads;
@@ -42,14 +66,22 @@ internal static class IntelligenceFabricTests
     private static async Task HttpFixture(string[] responses, Func<Uri, Task> test, string[]? expectedPaths = null,
         Func<int, string, string>? responseFactory = null)
     {
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var stop = new CancellationTokenSource();
         using var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
         var uri = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
+        var traceEnabled = Environment.GetEnvironmentVariable("AETHER_WPF_MODEL_RETEST_TRACE") == "1";
+        var fixtureWatch = Stopwatch.StartNew();
+        void TraceFixture(string message)
+        {
+            if (traceEnabled)
+                Console.Error.WriteLine($"WPF_MODEL_RETEST_FIXTURE elapsed_ms={fixtureWatch.ElapsedMilliseconds} {message}");
+        }
         var serving = Task.Run(async () =>
         {
             for (var index = 0; index < responses.Length; index++)
             {
                 using var client = await listener.AcceptTcpClientAsync(stop.Token);
+                TraceFixture($"accepted request={index}");
                 await using var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.UTF8, false, 1024, true);
                 var requestLine = await reader.ReadLineAsync(stop.Token);
@@ -84,12 +116,15 @@ internal static class IntelligenceFabricTests
                     if (await reader.ReadBlockAsync(characters.AsMemory(), stop.Token) != length) throw new IOException("Truncated fixture body");
                     requestBody.Append(characters);
                 }
-                var body = Encoding.UTF8.GetBytes(responseFactory?.Invoke(index, requestBody.ToString()) ?? responses[index]);
+                TraceFixture($"read request={index} line={requestLine} body_chars={requestBody.Length}");
+                var responseText = responseFactory?.Invoke(index, requestBody.ToString()) ?? responses[index];
+                var body = Encoding.UTF8.GetBytes(OllamaStreamContractTests.CompactJsonLinesForFixture(responseText));
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"), stop.Token);
                 await stream.WriteAsync(body, stop.Token);
+                TraceFixture($"sent response={index} bytes={body.Length}");
             }
         }, stop.Token);
-        try { await test(uri); await serving.WaitAsync(stop.Token); }
+        try { await test(uri); await serving.WaitAsync(TimeSpan.FromSeconds(10)); }
         finally { stop.Cancel(); listener.Stop(); }
     }
     internal static async Task<int> Run(string? reportPath = null)
@@ -109,7 +144,7 @@ internal static class IntelligenceFabricTests
         async Task RejectAsync(Func<Task> action, string message)
         {
             try { await action(); }
-            catch (Exception ex) when (ex is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException or JsonException or FabricContractException or FabricResourceException)
+            catch (Exception ex) when (ex is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException or JsonException or FabricContractException or FabricResourceException or OllamaInventoryException)
             { assertions++; return; }
             throw new Exception(message);
         }
@@ -208,6 +243,13 @@ internal static class IntelligenceFabricTests
             backupStore.RestoreBackup(backup, true);
             Check(backupStore.Load<FabricKnowledge>("knowledge").Length == knowledge.Sources.Length, "Encrypted backup/restore failed");
             Reject(() => backupStore.RestoreBackup(backup, true), "Restore overwrote nonempty state");
+            for (var index = 0; index < 70; index++)
+                store.Save("investigation", Guid.NewGuid(), new { Schema = 1, Index = index });
+            Check(Directory.GetFiles(root, "investigation-*.aif").Length == 64 &&
+                Directory.GetFiles(root, "knowledge-*.aif").Length == knowledge.Sources.Length,
+                "Intelligence investigation retention changed non-investigation records or exceeded its bound");
+            foreach (var retained in Directory.GetFiles(root, "investigation-*.aif"))
+                File.Delete(retained);
             knowledge.Delete(scoped.Id);
             Check(!knowledge.Sources.Any(s => s.Id == scoped.Id), "Deleted source remained searchable");
             var broker = new AetherToolBroker(principal);
@@ -463,7 +505,7 @@ internal static class IntelligenceFabricTests
                 investigation = await host.InvestigateAsync("Prüfe freien Speicher, hohe CPU und Systemfehler.", targets[..size], FabricMode.LocalOnly, CancellationToken.None);
                 scaling.Add(new { Targets = size, Observations = investigation.Observations.Length, Evidence = investigation.Evidence.Length,
                     Milliseconds = elapsed.Elapsed.TotalMilliseconds, Classification = "Synthetische Ziele; echter deterministischer Clientpfad, kein Sprachmodell" });
-                var fieldsPerTarget = size == 1 ? AetherToolBroker.ReadTools["system.status"].Length : 6;
+                var fieldsPerTarget = size == 1 ? AetherToolBroker.ReadTools["system.status"].Length : 5;
                 Check(investigation.Observations.Length == size && investigation.Evidence.Length == size * fieldsPerTarget &&
                     investigation.Plan.Targets.Length == size, "Full investigation shape failed for " + size);
                 Check(investigation.ModelId == AetherModelRegistry.Fallback.Id &&
@@ -584,6 +626,32 @@ internal static class IntelligenceFabricTests
                         "HTTP provider did not preserve actual fixture timing/token fields");
                     broker.Parse(response.Json, targets[..1]);
                 });
+            var streamedAnswer = Json(proposal);
+            var streamedChunks = string.Join("\n",
+                JsonSerializer.Serialize(new { model = fixtureModel.Id, response = streamedAnswer[..(streamedAnswer.Length / 2)], done = false }),
+                JsonSerializer.Serialize(new { model = fixtureModel.Id, response = streamedAnswer[(streamedAnswer.Length / 2)..],
+                    done = true, prompt_eval_count = 12, eval_count = 8, eval_duration = 1000000000L }));
+            await HttpFixture([
+                JsonSerializer.Serialize(new { models = new[] { new { name = fixtureModel.Id, digest = "sha256:" + fixtureModel.Digest } } }),
+                streamedChunks
+            ], async uri =>
+            {
+                var milestones = new List<FabricInferenceMilestone>();
+                using var provider = new CompatibleInferenceProvider("fixture-stream-http", FabricProviderKind.Ollama, uri);
+                var response = await provider.InferAsync(fixtureModel, request with
+                {
+                    ModelId = fixtureModel.Id,
+                    ObserveInferenceMilestone = (milestone, _) => milestones.Add(milestone)
+                }, CancellationToken.None);
+                Check(response.Json == streamedAnswer && response.FirstTokenSeconds is >= 0 &&
+                    milestones.SequenceEqual([
+                        FabricInferenceMilestone.RequestSent,
+                        FabricInferenceMilestone.ResponseBodyOpened,
+                        FabricInferenceMilestone.FirstTokenReceived,
+                        FabricInferenceMilestone.LastTokenReceived,
+                        FabricInferenceMilestone.Completed]),
+                    "Ollama stream did not preserve content or record request/token/completion milestones");
+            }, expectedPaths: ["/api/tags", "/api/generate"]);
             await HttpFixture(["{}"], async uri =>
             {
                 using var provider = new CompatibleInferenceProvider("fixture-http", FabricProviderKind.Ollama, uri);
@@ -699,11 +767,219 @@ internal static class IntelligenceFabricTests
             }
         }
         finally { Directory.Delete(root, true); }
+        return assertions + await RunHardwareSnapshotLifecycleContractsAsync().ConfigureAwait(false);
+    }
+
+    internal static async Task<int> RunHardwareSnapshotLifecycleContractsAsync()
+    {
+        var assertions = 0;
+        void Check(bool condition, string message)
+        {
+            assertions++;
+            if (!condition) throw new InvalidOperationException(message);
+        }
+
+        var start = new DateTimeOffset(2026, 11, 23, 12, 0, 0, TimeSpan.Zero);
+        var now = start;
+        var model = AetherModelRegistry.Fallback with
+        {
+            Id = "hardware-snapshot-fixture",
+            RequiredRamBytes = 1L << 30,
+            RequiredVramBytes = 1L << 30,
+            DeclaredContextTokens = 8192,
+            Languages = ["de"],
+            StructuredOutput = true,
+            Offline = true
+        };
+        var request = new FabricRequest(1, Guid.NewGuid(), "inventory-review", "de",
+            "synthetic resource request", AetherPromptRegistry.HashFor("inventory-review",
+                "synthetic resource request"),
+            model.Id, 1024, 64, 30, DataClassification.Sensitive);
+        var estimate = new FabricResourceEstimate(true, 5L << 30, 0, 0,
+            request.ContextTokens, 2L << 30, true, false,
+            AetherResourceGovernor.DefaultRamSafetyReserveBytes,
+            AetherResourceGovernor.DefaultVramSafetyReserveBytes);
+        static FabricHardware Snapshot(DateTimeOffset capturedAt, long freeRam = 48L << 30,
+            long freeVram = 12L << 30) =>
+            new(capturedAt, 64L << 30, freeRam, "Fixture CPU", 24, "Fixture GPU",
+                16L << 30, freeVram, 10, 40, 5, 0, "Fixture", "Fixture", "Fixture",
+                "Fixture", "Fixture", capturedAt);
+
+        var hardware = Snapshot(start);
+        var refreshCount = 0;
+        var providerCalls = 0;
+        var decisions = new List<FabricResourceDecision>();
+        var governor = new AetherResourceGovernor(() => hardware,
+            (_, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                refreshCount++;
+                hardware = Snapshot(now, 40L << 30, 10L << 30);
+                return Task.CompletedTask;
+            }, () => now);
+        using (var scheduler = new AetherInferenceScheduler(governor,
+                   new AetherModelTelemetry(), 1, providerControlsInferenceDeadline: false,
+                   resourceEstimator: (_, _) => estimate,
+                   observeResourceDecision: decisions.Add))
+        {
+            var provider = new Mock((_, _) =>
+            {
+                providerCalls++;
+                return Task.FromResult(new FabricResponse(model.Id, "{}", 1, 1, 0, 0, 0));
+            });
+            await scheduler.RunAsync(model, provider, request, FabricMode.LocalOnly,
+                CancellationToken.None).ConfigureAwait(false);
+            Check(decisions[^1].ResourceDecision == "Allowed" &&
+                decisions[^1].SnapshotAge == TimeSpan.Zero &&
+                !decisions[^1].SnapshotRefreshed && refreshCount == 0,
+                "A fresh hardware snapshot was not reused for the resource decision.");
+            Check(decisions[^1].ModelResidentBytes == estimate.ModelResidentBytes &&
+                decisions[^1].AdditionalRequiredVramBytes == 0 &&
+                decisions[^1].RequiredTotalVramBytes ==
+                    AetherResourceGovernor.DefaultVramSafetyReserveBytes,
+                "Resident model weights were double-counted or the VRAM reserve changed.");
+
+            now = start.AddSeconds(59);
+            await scheduler.RunAsync(model, provider, request with { Id = Guid.NewGuid() },
+                FabricMode.LocalOnly, CancellationToken.None).ConfigureAwait(false);
+            Check(decisions[^1].SnapshotFreshness == FabricSnapshotFreshness.Expiring &&
+                decisions[^1].SnapshotAge == TimeSpan.FromSeconds(59) &&
+                !decisions[^1].SnapshotRefreshed && refreshCount == 0,
+                "A still-valid near-expiry snapshot was needlessly refreshed or rejected.");
+
+            now = start.AddSeconds(61);
+            await scheduler.RunAsync(model, provider, request with { Id = Guid.NewGuid() },
+                FabricMode.LocalOnly, CancellationToken.None).ConfigureAwait(false);
+            Check(decisions[^1].ResourceDecision == "Allowed" &&
+                decisions[^1].SnapshotRefreshed &&
+                decisions[^1].SnapshotCapturedAt == now &&
+                decisions[^1].ResourceCheckAt == now &&
+                decisions[^1].SnapshotAge == TimeSpan.Zero &&
+                decisions[^1].FreeRamBytes == (40L << 30) &&
+                decisions[^1].FreeVramBytes == (10L << 30) &&
+                refreshCount == 1,
+                "An expired snapshot was not replaced by the newly measured resource values.");
+        }
+
+        var staleTime = start.AddSeconds(61);
+        try
+        {
+            _ = new AetherResourceGovernor(() => Snapshot(start), utcNow: () => staleTime)
+                .Check(model, request, 1, FabricMode.LocalOnly, estimate);
+            throw new InvalidOperationException("A stale snapshot without a refresh source was accepted.");
+        }
+        catch (FabricResourceException ex) when (ex.Decision is
+            { SnapshotFreshness: FabricSnapshotFreshness.Expired })
+        {
+            assertions++;
+        }
+
+        var failedRefreshCalls = 0;
+        var failedProviderCalls = 0;
+        var failingGovernor = new AetherResourceGovernor(() => Snapshot(start),
+            (_, _) =>
+            {
+                failedRefreshCalls++;
+                throw new IOException("Synthetic hardware refresh failure.");
+            }, () => staleTime);
+        using (var scheduler = new AetherInferenceScheduler(failingGovernor,
+                   new AetherModelTelemetry(), 1, providerControlsInferenceDeadline: false,
+                   resourceEstimator: (_, _) => estimate))
+        {
+            var provider = new Mock((_, _) =>
+            {
+                failedProviderCalls++;
+                return Task.FromResult(new FabricResponse(model.Id, "{}", 1, 1, 0, 0, 0));
+            });
+            try
+            {
+                await scheduler.RunAsync(model, provider, request, FabricMode.LocalOnly,
+                    CancellationToken.None).ConfigureAwait(false);
+                throw new InvalidOperationException("Inference proceeded after a failed hardware refresh.");
+            }
+            catch (IOException ex) when (
+                ex.Message == "Synthetic hardware refresh failure.")
+            {
+                assertions++;
+            }
+            Check(failedRefreshCalls == 1 && failedProviderCalls == 0,
+                "A failed hardware refresh did not stop before provider inference.");
+        }
+
+        var simulationStart = start.AddHours(1);
+        var simulationNow = simulationStart;
+        var simulationHardware = Snapshot(simulationStart);
+        var simulationRefreshes = 0;
+        var simulationDecisions = new List<FabricResourceDecision>();
+        var simulationProviderCalls = 0;
+        var simulationGovernor = new AetherResourceGovernor(() => simulationHardware,
+            (_, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                simulationRefreshes++;
+                simulationHardware = Snapshot(simulationNow, 40L << 30, 10L << 30);
+                return Task.CompletedTask;
+            }, () => simulationNow);
+        using (var scheduler = new AetherInferenceScheduler(simulationGovernor,
+                   new AetherModelTelemetry(), 1, providerControlsInferenceDeadline: false,
+                   resourceEstimator: (_, _) => estimate,
+                   observeResourceDecision: simulationDecisions.Add))
+        {
+            var provider = new Mock((_, _) =>
+            {
+                simulationProviderCalls++;
+                return Task.FromResult(new FabricResponse(model.Id, "{}", 1, 1, 0, 0, 0));
+            });
+            for (var caseIndex = 0; caseIndex < 18; caseIndex++)
+            {
+                simulationNow = simulationNow.AddSeconds(3);
+                await scheduler.RunAsync(model, provider, request with { Id = Guid.NewGuid() },
+                    FabricMode.LocalOnly, CancellationToken.None).ConfigureAwait(false);
+                simulationNow = simulationNow.AddSeconds(3);
+                await scheduler.RunAsync(model, provider, request with { Id = Guid.NewGuid() },
+                    FabricMode.LocalOnly, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        Check(simulationNow - simulationStart > AetherResourceGovernor.SnapshotLifetime &&
+            simulationDecisions.Count == 36 && simulationProviderCalls == 36 &&
+            simulationRefreshes > 0 &&
+            simulationDecisions.All(decision =>
+                decision.ResourceDecision == "Allowed" &&
+                decision.SnapshotFreshness is FabricSnapshotFreshness.Current or
+                    FabricSnapshotFreshness.Expiring &&
+                decision.SnapshotAge is { } age && age <= AetherResourceGovernor.SnapshotLifetime &&
+                decision.SnapshotCapturedAt <= decision.ResourceCheckAt &&
+                decision.RequiredTotalVramBytes ==
+                    AetherResourceGovernor.DefaultVramSafetyReserveBytes &&
+                decision.AdditionalRequiredVramBytes == 0),
+            "The 18-case, 36-stage simulation reused an expired snapshot or changed resident-model accounting.");
+        Check(simulationDecisions.Any(decision => decision.SnapshotRefreshed) &&
+            simulationDecisions.Count(decision => decision.SnapshotRefreshed) == simulationRefreshes,
+            "The long-run resource decisions did not record their snapshot refreshes.");
         return assertions;
     }
+
     internal static int Interface()
     {
         var assertions = 0;
+        var productDirectory = Path.Combine(Path.GetTempPath(), "AetherManagerPath-" + Guid.NewGuid().ToString("N"));
+        var helperDirectory = Path.Combine(productDirectory, "AetherLocalAiSetup");
+        var packagedHelper = Path.Combine(helperDirectory, "AetherLocalAiSetup.exe");
+        Directory.CreateDirectory(helperDirectory);
+        try
+        {
+            File.WriteAllText(packagedHelper, "setup path fixture; never executed");
+            if (IntelligenceFabricView.LocalAiSetupPath(productDirectory) != packagedHelper ||
+                !File.Exists(IntelligenceFabricView.LocalAiSetupPath(productDirectory)))
+                throw new InvalidOperationException("The Intelligence manager entry must locate the packaged helper subdirectory.");
+            assertions++;
+        }
+        finally
+        {
+            File.Delete(packagedHelper);
+            Directory.Delete(helperDirectory);
+            Directory.Delete(productDirectory);
+        }
         foreach (var scale in new[] { 1.0, 1.25, 1.5 })
         {
             var view = new IntelligenceFabricView(); var window = new Window { Content = view, Width = 1200, Height = 800, ShowInTaskbar = false };
@@ -731,7 +1007,8 @@ internal static class IntelligenceFabricTests
                 if (progressPanel.Visibility != Visibility.Collapsed || cancelButton.IsEnabled)
                     throw new InvalidOperationException("Investigation completion did not clear progress and disable cancellation.");
                 view.SetProgressPhase(FabricProgressPhase.AnalyzingLocally);
-                if (((TextBlock)view.FindName("OperationPhase")).Text != "Analyse läuft.")
+                if (((TextBlock)view.FindName("OperationPhase")).Text !=
+                    "AETHER formuliert die Antwort …")
                     throw new InvalidOperationException("Local inference phase was not presented in the progress UI.");
                 assertions++;
                 if (!tabs.Items.Cast<TabItem>().Select(tab => tab.Header?.ToString())
@@ -779,6 +1056,21 @@ internal static class IntelligenceFabricTests
                 }
                 if (scale == 1.0)
                 {
+                    var speech = new PendingSpeechOutput();
+                    var speechModel = new CockpitModel();
+                    speechModel.Settings = speechModel.Settings with { LocalGermanSpeechEnabled = true };
+                    view.SpeechOutputFactory = () => speech;
+                    view.StartVisibleAnswerSpeech(speechModel, "Sichtbare Antwort.");
+                    var stopSpeech = (Button)view.FindName("StopSpeechButton");
+                    if (!stopSpeech.IsEnabled || speech.Text != "Sichtbare Antwort." ||
+                        !speechModel.SpeechPlaying || speechModel.PresenceStatus != "AETHER SPRICHT · SPRACHAUSGABE")
+                        throw new InvalidOperationException("Speech stop was not available during the visible answer.");
+                    stopSpeech.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (!view.PendingSpeech.IsCompletedSuccessfully || stopSpeech.IsEnabled || !speech.Disposed ||
+                        speechModel.SpeechPlaying || speechModel.SpeechAudioLevel != 0 ||
+                        !((TextBlock)view.FindName("Status")).Text.Contains("beendet", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Stopping speech did not cancel and clean up its output.");
+                    assertions++;
                     var target = TargetInventory.Create("Lokale Testquelle", Environment.MachineName,
                         TargetKind.LocalComputer, TransportKind.Local);
                     var principal = new PlatformPrincipal("display-fixture", PlatformRole.Support, [target.Id]);
@@ -802,14 +1094,22 @@ internal static class IntelligenceFabricTests
                         assistant.PromptHash, [new(target.Id, false, DataAvailability.Available,
                             ImmutableDictionary<string, PlatformFact>.Empty)], [evidence], plan,
                         "Synthetic fixture", [], DateTimeOffset.UtcNow) { Assistant = assistant };
+                    view.DataContext = speechModel;
                     view.PresentInvestigation(investigation, false);
                     window.UpdateLayout();
+                    if (speechModel.PresenceSemanticStatus != "Semantikprüfung: nicht verfügbar" ||
+                        speechModel.PresenceAnswerSource != "Antwort formuliert: AETHER · sichere lokale Analyse")
+                        throw new InvalidOperationException("Fallback must not claim Nemotron semantic validation or model-authored text.");
+                    assertions++;
                     var displayedEvidence = ((ItemsControl)view.FindName("EvidenceItems")).Items.Cast<object>()
                         .Single().ToString()!;
+                    var displayedFallback = ((ItemsControl)view.FindName("FindingsItems")).Items.Cast<object>()
+                        .Select(item => item.ToString() ?? "").ToArray();
                     if (((TextBlock)view.FindName("SummaryText")).Text.Contains(answer.Summary, StringComparison.Ordinal) ||
                         !displayedEvidence.Contains("CPU-Auslastung", StringComparison.Ordinal) ||
                         !displayedEvidence.Contains("12,5 %", StringComparison.Ordinal) ||
-                        ((ItemsControl)view.FindName("FindingsItems")).Items.Count != 0 ||
+                        displayedFallback.Length == 0 ||
+                        displayedFallback.Any(item => item.Contains(evidence.Id.ToString(), StringComparison.Ordinal)) ||
                         displayedEvidence.Contains(evidence.Id.ToString(), StringComparison.Ordinal) ||
                         ((TextBlock)view.FindName("SummaryText")).Text.Contains(evidence.Id.ToString(), StringComparison.Ordinal) ||
                         !((TextBlock)view.FindName("ActionsText")).Text.Contains("keine Systemänderung", StringComparison.Ordinal))
@@ -826,8 +1126,10 @@ internal static class IntelligenceFabricTests
                     };
                     view.PresentInvestigation(investigation with { Assistant = rawAnswer }, false);
                     if (((TextBlock)view.FindName("SummaryText")).Text.Contains("63,5 GB", StringComparison.Ordinal) ||
-                        ((ItemsControl)view.FindName("FindingsItems")).Items.Count != 0 ||
-                        ((ItemsControl)view.FindName("RecommendationsItems")).Items.Count != 0 ||
+                        ((ItemsControl)view.FindName("FindingsItems")).Items.Cast<object>().Any(item =>
+                            item.ToString()!.Contains("68.206.018.088", StringComparison.Ordinal)) ||
+                        ((ItemsControl)view.FindName("RecommendationsItems")).Items.Cast<object>().Any(item =>
+                            item.ToString()!.Contains("1099511627776", StringComparison.Ordinal)) ||
                         !((TextBox)view.FindName("Explanation")).Text.Contains("68.206.018.088 Bytes", StringComparison.Ordinal))
                         throw new InvalidOperationException("Unverified diagnostic text appeared outside technical details.");
                     assertions++;
@@ -849,26 +1151,28 @@ internal static class IntelligenceFabricTests
                     var safeEvidence = ((ItemsControl)view.FindName("EvidenceItems")).Items.Cast<object>()
                         .Select(row => row.ToString()!).ToArray();
                     var technicalAnswer = ((TextBox)view.FindName("ModelAnswerText")).Text;
-                    if (!safeSummary.Contains("Lokale KI wurde ausgeführt", StringComparison.Ordinal) ||
-                        !safeSummary.Contains("inhaltlich nicht verifiziert", StringComparison.Ordinal) ||
+                    if (safeSummary.Contains("68.206.018.088", StringComparison.Ordinal) ||
                         safeSummary.Contains("63,5 GB", StringComparison.Ordinal) ||
                         safeEvidence.Length != 3 ||
                         !safeEvidence.Any(row => row.Contains("526,4 GB", StringComparison.Ordinal)) ||
                         !safeEvidence.Any(row => row.Contains("SIMULIERT", StringComparison.Ordinal)) ||
                         safeEvidence.Any(row => row.Contains("98,0 %", StringComparison.Ordinal) ||
                             row.Contains("1.024,0 GB", StringComparison.Ordinal) || row.Contains("2.048,0 GB", StringComparison.Ordinal)) ||
-                        ((ItemsControl)view.FindName("FindingsItems")).Items.Count != 0 ||
-                        ((ItemsControl)view.FindName("RecommendationsItems")).Items.Count != 0 ||
-                        ((Border)view.FindName("FindingsPanel")).Visibility != Visibility.Collapsed ||
-                        ((Border)view.FindName("RecommendationsPanel")).Visibility != Visibility.Collapsed ||
+                        ((Border)view.FindName("FindingsPanel")).Visibility != Visibility.Visible ||
+                        ((ItemsControl)view.FindName("FindingsItems")).Items.Count == 0 ||
+                        ((Border)view.FindName("RecommendationsPanel")).Visibility != Visibility.Visible ||
+                        ((Border)view.FindName("LimitationsPanel")).Visibility != Visibility.Visible ||
                         !technicalAnswer.Contains("68.206.018.088 Bytes", StringComparison.Ordinal) ||
                         !technicalAnswer.Contains("1099511627776 Bytes", StringComparison.Ordinal))
-                        throw new InvalidOperationException("System status exposed unverified model text or displayed stale, unavailable or future evidence.");
+                        throw new InvalidOperationException(
+                            $"System status exposed unverified model text, hid safe fallback details, or displayed stale, unavailable or future evidence. " +
+                            $"summary={safeSummary}; evidence={safeEvidence.Length}:{string.Join(" | ", safeEvidence)}; " +
+                            $"findingsPanel={((Border)view.FindName("FindingsPanel")).Visibility}");
                     assertions++;
                     view.PresentInvestigation(investigation with { Evidence = [stale, unavailable, future], Assistant = rawAnswer }, true);
                     if (((ItemsControl)view.FindName("EvidenceItems")).Items.Count != 0 ||
                         ((TextBlock)view.FindName("NoEvidenceText")).Visibility != Visibility.Visible ||
-                        !((TextBlock)view.FindName("SummaryText")).Text.Contains("keine aktuellen Messbelege", StringComparison.Ordinal))
+                        ((TextBlock)view.FindName("SummaryText")).Text.Contains("68.206.018.088", StringComparison.Ordinal))
                         throw new InvalidOperationException("System status did not indicate that current measurements are unavailable.");
                     assertions++;
                     view.PresentInvestigation(investigation with { Assistant = rawAnswer });
@@ -1025,7 +1329,9 @@ internal static class IntelligenceFabricTests
                     if (!finding.Contains("Freier Speicher: 526,4 GB", StringComparison.Ordinal) ||
                         finding.Contains("freeBytes", StringComparison.Ordinal) || finding.Contains("565254623232", StringComparison.Ordinal) ||
                         ((Border)view.FindName("FindingsPanel")).Visibility != Visibility.Visible)
-                        throw new InvalidOperationException("Deterministic findings did not use localized evidence formatting.");
+                        throw new InvalidOperationException(
+                            $"Deterministic findings did not use localized evidence formatting: {finding}; " +
+                            $"panel={((Border)view.FindName("FindingsPanel")).Visibility}");
                     assertions++;
                 }
                 if (((TextBox)view.FindName("HelpText")).Text.Contains("Cloudfallbacks") is false)
@@ -1037,7 +1343,7 @@ internal static class IntelligenceFabricTests
         return assertions + ModelImportInterface() + AutomaticModelLifecycleInterface();
     }
 
-    private static int ModelImportInterface()
+    private static int ModelImportInterface(bool retestOnly = false)
     {
         var assertions = 0;
         void Check(bool value, string message) { assertions++; if (!value) throw new InvalidOperationException(message); }
@@ -1057,6 +1363,8 @@ internal static class IntelligenceFabricTests
             static LiveSample FreshSample() => new(DateTimeOffset.UtcNow, 12.5, 6, 2, 32, null, null, [], []);
             string Manifest(Uri uri, FabricModel value, int schema = 1) =>
                 JsonSerializer.Serialize(new { schema, model = value, provider = FabricProviderKind.Ollama, endpoint = uri }, FabricJson.Options);
+            if (!retestOnly)
+            {
             var tags = JsonSerializer.Serialize(new { models = new[] { new { name = model.Id, digest = model.Digest } } });
             var mismatch = JsonSerializer.Serialize(new { models = new[] { new { name = model.Id, digest = new string('0', 64) } } });
             var workspaceRoot = Path.Combine(Path.GetTempPath(), "Aether.ModelImportWorkspace-" + Guid.NewGuid().ToString("N"));
@@ -1112,7 +1420,8 @@ internal static class IntelligenceFabricTests
                     choice.SelectedIndex = 2;
                     view.RefreshHardwareSample = null;
                     await view.LoadSelectedModelWithConfirmationAsync(Confirm);
-                    Check(confirmations == 0 && ((TextBlock)view.FindName("Status")).Text.Contains("lokale Hardwaremessung ist nicht verfügbar"),
+                    Check(confirmations == 0 && ((TextBlock)view.FindName("Status")).Text.Contains(
+                            "aktuelle Systemmessung ist für eine sichere KI-Antwort nicht verfügbar"),
                         "Model loading proceeded without an injected current hardware probe");
                     view.RefreshHardwareSample = _ => Task.FromResult(FreshSample());
                     try { await view.CheckSelectedModelAsync(CancellationToken.None); throw new InvalidOperationException("Missing server model accepted"); }
@@ -1154,6 +1463,7 @@ internal static class IntelligenceFabricTests
                 Dispatcher.PushFrame(frame);
             }
             task.GetAwaiter().GetResult();
+            }
             var retestModel = model with { DeclaredContextTokens = 8192 };
             var retestTags = JsonSerializer.Serialize(new
             {
@@ -1166,21 +1476,78 @@ internal static class IntelligenceFabricTests
             });
             const string retestSummary = "Der aktuelle Systemstatus ist anhand verfügbarer Messwerte zusammengefasst.";
             var retestWorkspace = Path.Combine(Path.GetTempPath(), "Aether.ModelRetestWorkspace-" + Guid.NewGuid().ToString("N"));
-            var retestTask = HttpFixture(Enumerable.Repeat("", 9).ToArray(),
+            var retestWatch = Stopwatch.StartNew();
+            void TraceRetest(string stage, object? details = null)
+            {
+                if (Environment.GetEnvironmentVariable("AETHER_WPF_MODEL_RETEST_TRACE") != "1") return;
+                Console.Error.WriteLine($"WPF_MODEL_RETEST elapsed_ms={retestWatch.ElapsedMilliseconds} stage={stage} " +
+                    $"thread={Environment.CurrentManagedThreadId} dispatcher_access={dispatcher.CheckAccess()} " +
+                    $"sync_context={SynchronizationContext.Current?.GetType().Name ?? "null"} " +
+                    $"details={JsonSerializer.Serialize(details)}");
+            }
+            var retestTask = HttpFixture(Enumerable.Repeat("", 11).ToArray(),
                 async uri =>
                 {
                     var view = new IntelligenceFabricView { WorkspaceRootOverride = retestWorkspace };
                     try
                     {
+                        TraceRetest("view-created");
                         await view.ImportModelManifestAsync(Manifest(uri, retestModel), CancellationToken.None);
+                        TraceRetest("manifest-imported");
                         view.ApplyLive(FreshSample());
                         view.RefreshHardwareSample = _ => Task.FromResult(FreshSample());
                         var confirmations = 0;
-                        var result = await view.RunSelectedModelRetestAsync(_ => { confirmations++; return true; }, CancellationToken.None);
+                        var retestDiagnostics = new FabricRunDiagnostics();
+                        retestDiagnostics.Changed = diagnostics => TraceRetest("diagnostics", new
+                        {
+                            diagnostics.Stage,
+                            diagnostics.InferenceTask,
+                            diagnostics.FailureCategory,
+                            diagnostics.ExceptionType,
+                            diagnostics.FallbackReason,
+                            diagnostics.InitialValidationReason,
+                            diagnostics.RepairRetryStarted,
+                            diagnostics.InferenceRequestSent,
+                            diagnostics.FirstTokenReceived,
+                            diagnostics.LastTokenReceived,
+                            diagnostics.InferenceCompleted,
+                            diagnostics.ValidationStarted,
+                            diagnostics.ValidationCompleted,
+                            diagnostics.RepairInferenceRequestSent,
+                            diagnostics.RepairFirstTokenReceived,
+                            diagnostics.RepairInferenceCompleted,
+                            diagnostics.RepairValidationStarted,
+                            diagnostics.RepairValidationCompleted
+                        });
+                        TraceRetest("retest-started");
+                        var result = await view.RunSelectedModelRetestAsync(_ => { confirmations++; return true; },
+                            CancellationToken.None, diagnostics: retestDiagnostics);
+                        TraceRetest("retest-completed", new
+                        {
+                            confirmations,
+                            result.ModelId,
+                            result.Assistant?.RealModel,
+                            result.Assistant?.ModelInferenceSucceeded,
+                            result.Assistant?.FallbackReason,
+                            result.Assistant?.AnswerValidated,
+                            retestDiagnostics.FailureCategory,
+                            retestDiagnostics.InitialValidationReason,
+                            retestDiagnostics.RepairRetryStarted,
+                            retestDiagnostics.ExceptionType,
+                            retestDiagnostics.ExceptionDetail,
+                            retestDiagnostics.InferenceRequestSent,
+                            retestDiagnostics.FirstTokenReceived,
+                            retestDiagnostics.LastTokenReceived,
+                            retestDiagnostics.InferenceCompleted,
+                            retestDiagnostics.ValidationStarted,
+                            retestDiagnostics.ValidationCompleted
+                        });
                         var validAssistant = result.Assistant ??
                             throw new InvalidOperationException("WPF retest did not produce an assistant result.");
                         view.PresentInvestigation(result);
                         view.Refresh();
+                        var presentedSummary = ((TextBlock)view.FindName("SummaryText")).Text;
+                        var presentedAnswer = ((TextBox)view.FindName("ModelAnswerText")).Text;
                         Check(confirmations == 1 && result.ModelId == retestModel.Id &&
                             validAssistant is { RealModel: true, AnswerValidated: true } && validAssistant.ModelId == retestModel.Id &&
                             result.Plan.ActionId == "inventory.basic" && result.Plan.Risk == 0 &&
@@ -1188,11 +1555,22 @@ internal static class IntelligenceFabricTests
                             $"WPF retest did not complete explicit load, local risk-0 inference, and validation: " +
                             $"confirmations={confirmations}; model={result.ModelId}; real={result.Assistant?.RealModel}; " +
                             $"action={result.Plan.ActionId}; risk={result.Plan.Risk}; targets={result.Plan.Targets.Length}; " +
+                            $"fallback={validAssistant.FallbackReason}; " +
+                            $"inference={validAssistant.ModelInferenceSucceeded}; context={validAssistant.ContextCharacters}; " +
                             $"issues={string.Join(" | ", result.Issues)}");
-                        Check(((TextBlock)view.FindName("SummaryText")).Text.Contains("Lokale KI wurde ausgeführt", StringComparison.Ordinal) &&
-                            ((TextBox)view.FindName("ModelAnswerText")).Text.Contains(retestSummary, StringComparison.Ordinal) &&
-                            !((TextBlock)view.FindName("SummaryText")).Text.Contains("Regelbasierte Zusammenfassung", StringComparison.Ordinal),
-                            "Validated real-model retest result was not bound to the WPF assistant view");
+                        Check(retestDiagnostics.RepairRetryStarted &&
+                            retestDiagnostics.RepairInferenceRequestSent.Result == "Sent" &&
+                            retestDiagnostics.RepairFirstTokenReceived.Result == "Received" &&
+                            retestDiagnostics.RepairInferenceCompleted.Result == "Completed" &&
+                            retestDiagnostics.RepairValidationStarted.Result == "Started" &&
+                            retestDiagnostics.RepairValidationCompleted.Result == "Succeeded",
+                            "WPF retest did not record the complete repair inference and validation phases");
+                        Check(presentedSummary == validAssistant.Answer.Summary &&
+                            presentedAnswer.Contains(validAssistant.Answer.Summary, StringComparison.Ordinal) &&
+                            !presentedSummary.Contains(
+                                "Regelbasierte Zusammenfassung", StringComparison.Ordinal),
+                            $"Validated real-model retest result was not bound to the WPF assistant view: " +
+                            $"summary={presentedSummary}; answer={presentedAnswer}");
                         var rejectedAssistant = validAssistant with
                         {
                             Answer = AetherAnswerValidator.Deterministic(result.Evidence),
@@ -1212,12 +1590,10 @@ internal static class IntelligenceFabricTests
                         });
                         var rejectedSummary = ((TextBlock)view.FindName("SummaryText")).Text;
                         var rejectedDetails = ((TextBox)view.FindName("ModelAnswerText")).Text;
-                        Check(rejectedSummary.Contains(
-                                "Phi 4 Mini wurde lokal ausgeführt. Die erzeugte Antwort konnte von AETHER nicht verwendet werden.",
-                                StringComparison.Ordinal) &&
-                            rejectedSummary.Contains("regelbasierte Zusammenfassung angezeigt", StringComparison.Ordinal) &&
-                                rejectedDetails.Contains("Phi 4 Mini wurde lokal ausgeführt", StringComparison.Ordinal) &&
-                            ((TextBlock)view.FindName("Status")).Text.Contains("Phi 4 Mini ausgeführt · Antwort verworfen",
+                        Check(!rejectedSummary.Contains("Phi 4 Mini", StringComparison.Ordinal) &&
+                            !rejectedSummary.Contains("regelbasierte Zusammenfassung", StringComparison.OrdinalIgnoreCase) &&
+                            rejectedDetails.Contains("Phi 4 Mini wurde lokal ausgeführt", StringComparison.Ordinal) &&
+                            !((TextBlock)view.FindName("Status")).Text.Contains("Phi 4 Mini ausgeführt",
                                 StringComparison.Ordinal),
                             $"Fallback UI falsely claimed no model ran after successful inference and validation failure: " +
                             $"summary={rejectedSummary}; details={rejectedDetails}; status={((TextBlock)view.FindName("Status")).Text}");
@@ -1226,21 +1602,27 @@ internal static class IntelligenceFabricTests
                                 ModelId = AetherModelRegistry.Fallback.Id,
                                 Assistant = rejectedAssistant with { FallbackReason = "OutputTruncated" }
                         });
-                        Check(((TextBlock)view.FindName("SummaryText")).Text.Contains(
-                                    "Modellantwort erreichte das Ausgabelimit und war unvollständig.",
-                                    StringComparison.Ordinal) &&
-                                ((TextBlock)view.FindName("SummaryText")).Text.Contains(
-                                    "regelbasierte Zusammenfassung angezeigt", StringComparison.Ordinal),
-                                "Truncated model output was not described explicitly in the fallback UI");
+                        Check(!((TextBlock)view.FindName("SummaryText")).Text.Contains(
+                                    "Ausgabelimit", StringComparison.Ordinal) &&
+                            ((TextBox)view.FindName("ModelAnswerText")).Text.Contains(
+                                "Ausgabelimit", StringComparison.Ordinal),
+                            "Truncated model output leaked into the primary answer instead of technical details");
                     }
                     finally
                     {
+                        TraceRetest("cleanup-started");
                         await view.ShutdownAsync();
                         if (Directory.Exists(retestWorkspace)) Directory.Delete(retestWorkspace, true);
+                        TraceRetest("cleanup-completed");
                     }
-                }, responseFactory: (index, body) =>
+                }, expectedPaths:
+                [
+                    "/api/tags", "/api/ps", "/api/tags", "/api/generate", "/api/ps",
+                    "/api/tags", "/api/generate", "/api/tags", "/api/generate",
+                    "/api/tags", "/api/generate"
+                ], responseFactory: (index, body) =>
                 {
-                    if (index is 0 or 2 or 5 or 7) return retestTags;
+                    if (index is 0 or 2 or 5 or 7 or 9) return retestTags;
                     if (index == 1) return "{\"models\":[]}";
                     if (index == 3) return JsonSerializer.Serialize(new { model = retestModel.Id, done = true, response = "" });
                     if (index == 4) return retestPs;
@@ -1257,12 +1639,55 @@ internal static class IntelligenceFabricTests
                     }
                     var evidenceIds = prompt.RootElement.GetProperty("allowedEvidenceIds")
                         .EnumerateArray().Select(element => element.GetGuid()).ToArray();
+                    var generalEvidenceId = prompt.RootElement.GetProperty("observations").EnumerateArray()
+                        .FirstOrDefault(item => item.GetProperty("field").GetString() != "windowsEventObservation")
+                        is { ValueKind: JsonValueKind.Object } generalObservation
+                            ? generalObservation.GetProperty("id").GetGuid()
+                            : evidenceIds.FirstOrDefault();
                     var answer = evidenceIds.Length == 0
                         ? new FabricFastAssistantAnswer("Aktuell liegen keine verfügbaren Messbelege vor.", [], [])
                         : new FabricFastAssistantAnswer(retestSummary,
-                            [new("SIMULIERT: Der aktuelle Messwert ist erfasst.", [evidenceIds[0]],
-                                [new("Status", "evidence", "availability", "Equals", "Available", "", [evidenceIds[0]])])],
+                            [new("SIMULIERT: Der aktuelle Messwert ist erfasst.", [generalEvidenceId],
+                                [new("Status", "evidence", "availability", "Equals", "Available", "", [generalEvidenceId])])],
                             ["Weitere aktuelle Messwerte bei Bedarf lesend prüfen."]);
+                    if (evidenceIds.Length > 0)
+                    {
+                        var requiredFacts = prompt.RootElement.GetProperty("responseContract")
+                            .GetProperty("requiredFacts").EnumerateArray();
+                        var findings = ImmutableArray.CreateBuilder<FabricFastFinding>();
+                        var groupedFacts = requiredFacts.GroupBy(item =>
+                        {
+                            var category = item.GetProperty("category").GetString();
+                            return category switch
+                            {
+                                "Windows" => "Windows",
+                                "Storage" or "Guardian" => "Storage",
+                                _ => "Ressourcen"
+                            };
+                        }, StringComparer.Ordinal);
+                        foreach (var category in groupedFacts)
+                        {
+                            var facts = category.ToArray();
+                            var ids = facts.SelectMany(item => item.GetProperty("evidenceIds").EnumerateArray())
+                                .Select(item => item.GetGuid()).Distinct().Take(3).ToImmutableArray();
+                            if (ids.IsEmpty || findings.Count == 3) continue;
+                            var detail = string.Join("; ", facts.Select(item =>
+                                $"{item.GetProperty("category").GetString()} {item.GetProperty("name").GetString()}: " +
+                                $"{item.GetProperty("value").GetString()} ({item.GetProperty("state").GetString()})"));
+                            var text = $"{category.Key}: {detail}";
+                            if (text.Length > 140) text = text[..139] + "…";
+                            findings.Add(new(text, ids,
+                                [new("Status", "evidence", "availability", "Equals", "Available", "", [ids[0]])]));
+                        }
+                        if (findings.Count < 3)
+                            findings.AddRange(answer.Findings.Take(3 - findings.Count));
+                        answer = answer with { Findings = findings.ToImmutable() };
+                    }
+                    if (index == 8)
+                        answer = answer with
+                        {
+                            Findings = answer.Findings.Select(finding => finding with { Claims = [] }).ToImmutableArray()
+                        };
                     return JsonSerializer.Serialize(new { model = retestModel.Id, done = true,
                         response = JsonSerializer.Serialize(answer, FabricJson.Options),
                         prompt_eval_count = 64, eval_count = 20, eval_duration = 1000000000L });
@@ -1278,6 +1703,8 @@ internal static class IntelligenceFabricTests
         finally { SynchronizationContext.SetSynchronizationContext(previousContext); }
         return assertions;
     }
+
+    internal static int RunModelRetestOnly() => ModelImportInterface(retestOnly: true);
 
     private static int AutomaticModelLifecycleInterface()
     {
@@ -1366,6 +1793,127 @@ internal static class IntelligenceFabricTests
                     catch (InvalidOperationException ex) when (ex.Message.Contains("nicht freigegeben", StringComparison.Ordinal))
                     { Check(true, "Stale provider replacement was not rejected"); }
                 }
+                var fixtureExecutable = Path.Combine(AppContext.BaseDirectory, "SystemCockpit.Tests.exe");
+                if (!File.Exists(fixtureExecutable))
+                    throw new FileNotFoundException("AETHER-runtime Acceptance-Host fehlt.", fixtureExecutable);
+                var inheritedOllamaDebug = Environment.GetEnvironmentVariable("OLLAMA_DEBUG");
+                var managedRuntime = new LocalOllamaRuntime(runtimeUri, runtimeRoot, () => fixtureExecutable,
+                    (_, _) => Task.FromResult<(bool, string?)>((true, "AETHER local acceptance fixture")),
+                    captureProcessOutput: true, enableDebugLogging: true);
+                try
+                {
+                    var started = managedRuntime.EnsureAvailableAsync(runtimeProvider, model, null,
+                        CancellationToken.None).GetAwaiter().GetResult();
+                    var owned = managedRuntime.InspectOwnedAsync(model, CancellationToken.None).GetAwaiter().GetResult()
+                        ?? throw new InvalidOperationException("AETHER-Runtime-Handle fehlt nach dem Start.");
+                    Check(owned.ProcessRunning && owned.StoreVerified && owned.LeaseMatches &&
+                        owned.ListenerMatches && LocalOllamaRuntime.IsListenerOwnedBy(started.Port, owned.ProcessId),
+                        "AETHER-Runtime-Lease, Store, Prozesshandle und Loopback-Port stimmen nach dem Start überein");
+
+                    var leasePath = Path.Combine(runtimeRoot, AetherLocalAiStoreContract.RuntimeLeaseFileName);
+                    var validLease = File.ReadAllBytes(leasePath);
+                    File.WriteAllText(leasePath, "{}");
+                    var invalidLease = managedRuntime.InspectOwnedAsync(model, CancellationToken.None).GetAwaiter().GetResult();
+                    Check(invalidLease is { ProcessRunning: true, LeaseMatches: false } &&
+                        LocalOllamaRuntime.IsListenerOwnedBy(started.Port, owned.ProcessId),
+                        "ungültiger Lease blockiert Wiederherstellung und lässt den laufenden AETHER-Prozess unangetastet");
+                    File.WriteAllBytes(leasePath, validLease);
+
+                    using (var ownedProcess = Process.GetProcessById(owned.ProcessId))
+                    {
+                        if (!LocalOllamaRuntime.IsListenerOwnedBy(started.Port, owned.ProcessId))
+                            throw new InvalidOperationException("Test verweigert Beendigung ohne passenden AETHER-Listenernachweis.");
+                        ownedProcess.Kill(entireProcessTree: true);
+                        if (!ownedProcess.WaitForExit(5000))
+                            throw new TimeoutException("Eindeutig lease- und PID-gebundener AETHER-Fixtureprozess endete nicht.");
+                    }
+                    var stopped = managedRuntime.InspectOwnedAsync(model, CancellationToken.None).GetAwaiter().GetResult();
+                    Check(stopped is { ProcessRunning: false, LeaseMatches: true, StoreVerified: true },
+                        "Guardian erkennt den Ausfall ausschließlich anhand des zuvor belegten AETHER-Handles und Leases");
+
+                    var restarted = managedRuntime.EnsureAvailableAsync(runtimeProvider, model, null,
+                        CancellationToken.None).GetAwaiter().GetResult();
+                    var apiVersion = runtimeProvider.ReadOllamaVersionAsync(CancellationToken.None).GetAwaiter().GetResult();
+                    runtimeProvider.CheckModelAsync(model, CancellationToken.None).GetAwaiter().GetResult();
+                    var resident = runtimeProvider.IsLoadedAsync(model, CancellationToken.None).GetAwaiter().GetResult();
+                    var lifecycle = new AetherModelLifecycle();
+                    lifecycle.CheckAsync(model, runtimeProvider, CancellationToken.None).GetAwaiter().GetResult();
+                    var restored = managedRuntime.InspectOwnedAsync(model, CancellationToken.None).GetAwaiter().GetResult();
+                    Check(restarted == started && apiVersion == "aether-runtime-fixture" && resident &&
+                        lifecycle.Status(model.Id).State == FabricModelLoadState.Ready &&
+                        restored is { ProcessRunning: true, StoreVerified: true, LeaseMatches: true, ListenerMatches: true },
+                        "AETHER-Runtime wird neu gestartet und Phi-Digest, Phi-Residentstatus, API und Lease werden grün geprüft");
+                }
+                finally { LocalOllamaRuntime.StopOwnedAsync().GetAwaiter().GetResult(); }
+                var capturedOutput = managedRuntime.ReadCapturedOutputAsync().GetAwaiter().GetResult();
+                Check(capturedOutput.CaptureCompleted &&
+                    capturedOutput.StandardOutput.Length == 16 * 1024 &&
+                    capturedOutput.StandardError.Length == 16 * 1024 &&
+                    capturedOutput.StandardOutputTruncated && capturedOutput.StandardErrorTruncated &&
+                    capturedOutput.StandardError.Contains("fixture OLLAMA_DEBUG=1", StringComparison.Ordinal) &&
+                    Environment.GetEnvironmentVariable("OLLAMA_DEBUG") == inheritedOllamaDebug,
+                    "Bounded runtime output, truncation status, or child-only debug environment was not preserved.");
+                var previousGenerateError = Environment.GetEnvironmentVariable(
+                    "AETHER_TEST_OLLAMA_GENERATE_ERROR");
+                Environment.SetEnvironmentVariable("AETHER_TEST_OLLAMA_GENERATE_ERROR",
+                    "failed to load model");
+                var failedSmokeDiagnostics = new FabricRunDiagnostics();
+                int? failedSmokeProcessId = null;
+                var failedSmokeRuntime = new LocalOllamaRuntime(runtimeUri, runtimeRoot,
+                    () => fixtureExecutable,
+                    (_, _) => Task.FromResult<(bool, string?)>((true, "AETHER local acceptance fixture")));
+                try
+                {
+                    _ = failedSmokeRuntime.EnsureAvailableAsync(runtimeProvider, model,
+                        failedSmokeDiagnostics, CancellationToken.None).GetAwaiter().GetResult();
+                    failedSmokeProcessId = failedSmokeDiagnostics.RuntimeProcessId;
+                    runtimeProvider.CheckModelAsync(model, CancellationToken.None).GetAwaiter().GetResult();
+                    var smokePrompt = "Antworte ausschließlich mit dem Wort AETHER.";
+                    var smokeRequest = new FabricRequest(1, Guid.NewGuid(), "provider-smoke", "de",
+                        smokePrompt, PlatformJson.TextHash("provider-smoke/v1\n" + smokePrompt),
+                        model.Id, 512, 8, 60, DataClassification.Normal);
+                    try
+                    {
+                        runtimeProvider.InferDiagnosticAsync(model, smokeRequest,
+                            "Gib eine kurze Textantwort. Verwende keine Werkzeuge.",
+                            OllamaDiagnosticFormatMode.None, CancellationToken.None,
+                            inventoryAlreadyVerified: true).GetAwaiter().GetResult();
+                        throw new InvalidOperationException("Synthetic provider error was accepted.");
+                    }
+                    catch (OllamaStreamException ex) when (
+                        ex.ProviderErrorKind == OllamaProviderErrorKind.ModelLoadFailed)
+                    {
+                        Check(true, "Synthetic model-load error remained a provider failure.");
+                    }
+                }
+                finally
+                {
+                    try { LocalOllamaRuntime.StopOwnedAsync(failedSmokeDiagnostics).GetAwaiter().GetResult(); }
+                    finally
+                    {
+                        Environment.SetEnvironmentVariable("AETHER_TEST_OLLAMA_GENERATE_ERROR",
+                            previousGenerateError);
+                    }
+                }
+                var failedSmokeLease = Path.Combine(runtimeRoot,
+                    AetherLocalAiStoreContract.RuntimeLeaseFileName);
+                var failedSmokeListenerStopped = failedSmokeProcessId is not { } failedPid ||
+                    !LocalOllamaRuntime.IsListenerOwnedBy(runtimePort, failedPid);
+                var failedSmokeProcessStopped = true;
+                if (failedSmokeProcessId is { } smokePid)
+                {
+                    try
+                    {
+                        using var process = Process.GetProcessById(smokePid);
+                        failedSmokeProcessStopped = process.HasExited;
+                    }
+                    catch (ArgumentException) { }
+                }
+                Check(failedSmokeDiagnostics.RuntimeCleanup.Result == "Stopped" &&
+                    failedSmokeDiagnostics.RuntimeProcessExitCode is not null &&
+                    !File.Exists(failedSmokeLease) && failedSmokeListenerStopped &&
+                    failedSmokeProcessStopped,
+                    "A synthetic provider failure did not clean up the AETHER runtime, lease, or exit-code diagnostic.");
                 if (Environment.GetEnvironmentVariable("AETHER_TEST_OLLAMA_START") == "1")
                 {
                     var realRuntime = new LocalOllamaRuntime(runtimeUri, runtimeRoot, AetherOllamaExecutable.Find,
@@ -1540,14 +2088,17 @@ internal static class IntelligenceFabricTests
                         Check(Volatile.Read(ref hardwareRefreshes) >= 1 &&
                             ((TextBlock)view.FindName("SnapshotStatus")).Text.Contains("aktuell", StringComparison.Ordinal),
                             "Clicking Investigate did not refresh the expired hardware snapshot automatically");
-                        Check(current.Contains("Lokale KI wurde ausgeführt", StringComparison.Ordinal) &&
-                            current.Contains("inhaltlich nicht verifiziert", StringComparison.Ordinal) &&
+                        Check(current.Contains("aktuellen Systemdaten", StringComparison.Ordinal) &&
+                            !current.Contains("Evidence Scope", StringComparison.Ordinal) &&
+                            !current.Contains("inhaltlich nicht verifiziert", StringComparison.Ordinal) &&
                             ((TextBox)view.FindName("ModelAnswerText")).Text.Contains("\"schema\": 2", StringComparison.Ordinal) &&
-                            ((TextBlock)view.FindName("Status")).Text.Contains("Modellantwort formal geprüft", StringComparison.Ordinal) &&
-                            !current.Contains("Regelbasierte Zusammenfassung", StringComparison.Ordinal) &&
+                            ((TextBlock)view.FindName("Status")).Text.Contains(
+                                "Antwort aus aktuellen Systemdaten bereit", StringComparison.Ordinal) &&
+                            !current.Contains("Regelbasierte", StringComparison.Ordinal) &&
                             providerDetails.Contains("ModelId: phi4-mini:3.8b", StringComparison.Ordinal) &&
                             providerDetails.Contains("Provider: Ollama", StringComparison.Ordinal),
-                            "Investigate click did not bind the validated real Phi/Ollama answer");
+                            $"Investigate click did not bind the validated real Phi/Ollama answer: " +
+                            $"summary={current}; status={((TextBlock)view.FindName("Status")).Text}");
                         var diagnosticFile = Directory.GetFiles(Path.Combine(clickWorkspace, "diagnostics"), "run-*.jsonl").Single();
                         var diagnosticLines = File.ReadAllLines(diagnosticFile);
                         using var diagnostic = JsonDocument.Parse(diagnosticLines[^1]);
@@ -1664,7 +2215,7 @@ internal static class IntelligenceFabricTests
                 var selected = fallbackView.PrepareAutomaticModelAsync(CancellationToken.None).GetAwaiter().GetResult();
                 fallbackView.Refresh();
                 Check(selected == AetherModelRegistry.Fallback.Id &&
-                    ((TextBlock)fallbackView.FindName("AutomaticModelStatus")).Text.Contains("muss eingerichtet werden", StringComparison.Ordinal),
+                    ((TextBlock)fallbackView.FindName("AutomaticModelStatus")).Text.Contains("Lokale KI nicht verfügbar", StringComparison.Ordinal),
                     "Missing catalog did not produce the deterministic setup-required fallback");
                 Check(fallbackWriter.ToString().Contains("\"fallbackReason\":\"CatalogMissing\"", StringComparison.Ordinal),
                     "Missing catalog fallback was not recorded with its concrete reason");

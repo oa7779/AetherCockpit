@@ -90,6 +90,7 @@ public sealed record FabricAssistantResult(FabricAssistantAnswer Answer, string 
     public FabricDiagnosticReport? DiagnosticReport { get; init; }
     public bool AnswerValidated { get; init; }
     public bool ModelAttempted { get; init; }
+    public bool DeterministicFallback { get; init; }
     public bool ModelInferenceSucceeded { get; init; }
     public string? AttemptedModelId { get; init; }
     public string? FallbackReason { get; init; }
@@ -1813,22 +1814,386 @@ public static class AetherAnswerValidator
             throw new FabricContractException("Antwort-Validierung", "Text ist leer, zu groß oder enthält unzulässige Anweisungen.", field);
     }
 
-    public static FabricAssistantAnswer Deterministic(ImmutableArray<FabricEvidence> evidence)
+    public static FabricAssistantAnswer Deterministic(ImmutableArray<FabricEvidence> evidence) =>
+        Deterministic("", evidence);
+
+    public static FabricAssistantAnswer Deterministic(string input, ImmutableArray<FabricEvidence> evidence)
     {
         var now = DateTimeOffset.UtcNow;
-        var available = evidence.Where(e => e.Metadata.Availability == DataAvailability.Available &&
-            e.Value is not null && e.Metadata.Timestamp <= now && now - e.Metadata.Timestamp < TimeSpan.FromMinutes(10)).Take(16).ToArray();
-        return new(1, "de", "Dies ist eine regelbasierte Zusammenfassung der verfügbaren Quellen.",
-            available.Length == 0 ? [new("Es liegen keine aktuellen verfügbaren Messbelege vor.", FabricProof.Undecidable, [], [])] :
-                available.Select(e => new FabricAnswerClaim(
-                    $"{(e.Simulated ? "SIMULIERT · " : "")}{e.Field}: {e.Value} {e.Unit}", FabricProof.Observed, [e.Id], [])).ToImmutableArray(),
-            evidence.Where(e => !available.Contains(e)).Select(e => e.Field + ": nicht verfügbar oder nicht in dieser begrenzten Übersicht.").Distinct().Take(24).ToImmutableArray(),
-            ["Ursachen nur anhand zusätzlicher passender Belege prüfen; keine Systemänderung ausgeführt."]);
+        var available = evidence.Where(e => IsCurrentEvidence(e, now)).ToArray();
+        if (available.Length == 0)
+            return new(1, "de",
+                "AETHER konnte den aktuellen Systemzustand nicht belastbar zusammenfassen, weil die benötigten lokalen Messdaten nicht verfügbar sind.",
+                [new("Es fehlen aktuelle lokale Messbelege. Eine lesende Aktualisierung kann den Befund vervollständigen.",
+                    FabricProof.Undecidable, [], [])], [], ["Mit AETHER untersuchen"]);
+        var kind = AetherAgentRegistry.ClassifyUserQuestion(input);
+        var qualifiedFacts = AetherContextManager.BuildQualifiedFacts(input, available.ToImmutableArray(), now);
+        var ramState = qualifiedFacts.FirstOrDefault(item =>
+            item.Category == "RAM" && item.Name == "Zustand");
+        var storageState = qualifiedFacts.FirstOrDefault(item =>
+            item.Category == "Storage" && item.Name == "Zustand");
+        FabricEvidence? windowsIdentityEvidence = null;
+        FabricWindowsIdentity? windowsIdentity = null;
+        if (kind == AetherAgentRegistry.UserQuestionKind.WindowsIdentity)
+        {
+            var identityEvidence = AetherContextManager.WithCanonicalWindowsIdentity(
+                    available.ToImmutableArray())
+                .FirstOrDefault(item => item.Field == "windowsIdentity" &&
+                    IsCurrentEvidence(item, now));
+            if (identityEvidence is not null)
+            {
+                windowsIdentityEvidence = identityEvidence;
+                windowsIdentity = AetherContextManager.ReadWindowsIdentity(identityEvidence,
+                    available.ToImmutableArray());
+            }
+        }
+        var hasQualifiedDeviation = qualifiedFacts.Any(item =>
+            item.State is "erhöht" or "Aufmerksamkeit erforderlich" or "beobachten" or "unentscheidbar");
+        var byField = available.Where(item => item.Value is not null)
+            .GroupBy(item => item.Field, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group
+                .OrderByDescending(item => item.Metadata.Timestamp).First(), StringComparer.Ordinal);
+        var findings = ImmutableArray.CreateBuilder<FabricAnswerClaim>();
+        var windowsIdentityMissing = ImmutableArray<string>.Empty;
+        void Add(string field, Func<FabricEvidence, string?> format, int max = 140)
+        {
+            if (findings.Count >= 3 || !byField.TryGetValue(field, out var item)) return;
+            var text = format(item);
+            if (string.IsNullOrWhiteSpace(text)) return;
+            if (text.Length > max) text = text[..(max - 1)] + "…";
+            findings.Add(new(text, FabricProof.Observed, [item.Id], []));
+        }
+        void AddFact(string category, string name, Func<AetherContextManager.QualifiedFact, string> format)
+        {
+            if (findings.Count >= 3) return;
+            var fact = qualifiedFacts.FirstOrDefault(item =>
+                item.Category == category && item.Name == name);
+            if (fact is null || fact.EvidenceIds.IsEmpty) return;
+            findings.Add(new(format(fact), FabricProof.Derived, fact.EvidenceIds, []));
+        }
+        static bool Number(FabricEvidence item, out decimal value) =>
+            decimal.TryParse(item.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+        static string Bytes(long value)
+        {
+            string[] units = ["B", "KB", "MB", "GB", "TB"];
+            double number = value; var unit = 0;
+            while (number >= 1024 && unit < units.Length - 1) { number /= 1024; unit++; }
+            return $"{number.ToString("0.0", CultureInfo.GetCultureInfo("de-DE"))} {units[unit]}";
+        }
+        static long? ByteValue(Dictionary<string, FabricEvidence> fields, string field) =>
+            fields.TryGetValue(field, out var item) && long.TryParse(item.Value, NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var value) ? value : null;
+
+        var cpu = byField.TryGetValue("cpuPercent", out var cpuEvidence) &&
+            Number(cpuEvidence, out var cpuValue) ? cpuValue : (decimal?)null;
+        var ramTotal = ByteValue(byField, "memoryTotalBytes");
+        var ramAvailable = ByteValue(byField, "memoryAvailableBytes");
+        var ramAvailablePercent = ramTotal is > 0 && ramAvailable is not null
+            ? 100m * ramAvailable.Value / ramTotal.Value : (decimal?)null;
+        var eventObservation = byField.TryGetValue("windowsEventObservation", out var eventEvidence)
+            ? AetherToolBroker.ValidateWindowsEventObservation(eventEvidence.Value!)
+            : null;
+        var network = byField.TryGetValue("activeNetworkAdapters", out var networkEvidence) &&
+            Number(networkEvidence, out var networkValue) ? networkValue : (decimal?)null;
+        var guardian = byField.TryGetValue("guardianOpenCases", out var guardianEvidence) &&
+            Number(guardianEvidence, out var guardianValue) ? guardianValue : (decimal?)null;
+        var summary = "AETHER erkennt in den verfügbaren aktuellen Daten keinen eindeutigen Ressourcenengpass.";
+        var requiresEventObservation = kind is AetherAgentRegistry.UserQuestionKind.Anomalies or
+            AetherAgentRegistry.UserQuestionKind.SystemStatus or
+            AetherAgentRegistry.UserQuestionKind.ActionNeeded;
+        var eventObservationMissing = requiresEventObservation && eventObservation is null;
+        var hasIssue = cpu >= 80 || ramAvailablePercent is < 15 || guardian > 0 ||
+            storageState?.State == "erhöht" || hasQualifiedDeviation || eventObservationMissing;
+        if (kind == AetherAgentRegistry.UserQuestionKind.Anomalies)
+            summary = eventObservation switch
+            {
+                { QueryStatus: "unavailable" } or null =>
+                    "Die Windows-Ereignisbeobachtung ist aktuell nicht verfügbar; daher ist keine belastbare Aussage zu Auffälligkeiten möglich.",
+                { QueryTruncated: true } =>
+                    "Im ausgewerteten Windows-Systemprotokoll liegt eine erhöhte Ereignisbeobachtung vor; eine aktive Systemstörung ist nicht belegt.",
+                { MatchingEventCountLowerBound: 0 } =>
+                    "Die aktuelle Windows-Ereignisabfrage enthält keine passenden kritischen oder Fehlerereignisse; eine eindeutige Auffälligkeit ist nicht belegt.",
+                _ => "Im ausgewerteten Windows-Systemprotokoll wurden passende Ereignisse beobachtet; eine aktive Systemstörung ist nicht belegt."
+            };
+        else if (hasIssue)
+            summary = "Es gibt aktuelle Punkte, die eine genauere Beobachtung verdienen; eine eindeutige Ursache ist daraus noch nicht abzuleiten.";
+        if (kind == AetherAgentRegistry.UserQuestionKind.Performance)
+            summary = cpu is null
+                ? "Aktuelle CPU-Lastdaten fehlen; deshalb ist kein Hauptverursacher belegt. Ein normaler RAM-Wert schließt eine andere Lastursache nicht aus."
+                : hasQualifiedDeviation
+                ? "Aktuelle Messwerte zeigen eine erhöhte Ressourcennutzung; AETHER erkennt derzeit keinen einzelnen belegten Hauptverursacher."
+                : "AETHER erkennt derzeit keinen einzelnen belegten Hauptverursacher. Die verfügbaren Messwerte zeigen keinen qualifizierten Engpass.";
+        else if (kind == AetherAgentRegistry.UserQuestionKind.ActionNeeded &&
+            eventObservation is { State: "beobachten", ActiveImpactProven: false })
+            summary = "Die aktuelle Beobachtung spricht für weiteres Beobachten, nicht für einen sofortigen Eingriff; eine lesende Prüfung ist sinnvoll.";
+        else if (kind == AetherAgentRegistry.UserQuestionKind.Memory && ramAvailablePercent is not null)
+            summary = ramState?.State == "erhöht"
+                ? $"Der verfügbare Arbeitsspeicher ist mit {ramAvailablePercent:0.0} Prozent knapp; weitere Beobachtung ist sinnvoll."
+                : $"Der Arbeitsspeicher ist aktuell mit {ramAvailablePercent:0.0} Prozent freiem RAM ausreichend verfügbar.";
+        else if (kind == AetherAgentRegistry.UserQuestionKind.Storage)
+            summary = "Die verfügbaren Laufwerksdaten wurden ausgewertet. Freier Speicher und Gerätegesundheit werden getrennt beurteilt.";
+        else if (kind == AetherAgentRegistry.UserQuestionKind.Guardian)
+            summary = guardian > 0
+                ? $"Guardian meldet derzeit {guardian:0} offenen Fall beziehungsweise Fälle."
+                : "Guardian meldet derzeit keinen offenen Fall.";
+        else if (kind == AetherAgentRegistry.UserQuestionKind.Network)
+            summary = network > 0
+                ? $"AETHER erkennt {network:0} aktive Netzwerkadapter; daraus folgt noch kein Internet- oder Managerverbindungsnachweis."
+                : "AETHER erkennt keinen aktuell aktiven Netzwerkadapter.";
+        else if (kind == AetherAgentRegistry.UserQuestionKind.WindowsIdentity && windowsIdentity is { } identity)
+        {
+            var details = new List<string> { identity.ProductName };
+            var identityMissing = ImmutableArray.CreateBuilder<string>();
+            if (identity.Edition is { Length: > 0 } edition) details.Add("Edition " + edition);
+            else identityMissing.Add("Windows-Edition");
+            if (identity.Release is { Length: > 0 } release) details.Add("Release " + release);
+            else identityMissing.Add("Windows-Release");
+            if (identity.Build is { Length: > 0 } build) details.Add("Build " + build);
+            else identityMissing.Add("Windows-Build");
+            if (identity.Architecture is { Length: > 0 } architecture) details.Add("Architektur " + architecture);
+            else identityMissing.Add("Windows-Architektur");
+            findings.Add(new("Windows-Identität: " + string.Join("; ", details) + ".",
+                FabricProof.Derived, [windowsIdentityEvidence!.Id], []));
+            summary = identityMissing.Count == 0
+                ? "Die angefragte Windows-Version und Identität sind vollständig belegt."
+                : "Die Windows-Identität ist teilweise belegt; einzelne angefragte Angaben sind nicht verfügbar.";
+            windowsIdentityMissing = identityMissing.ToImmutable();
+        }
+        else if (kind == AetherAgentRegistry.UserQuestionKind.WindowsIdentity)
+            windowsIdentityMissing = ["Windows-Produkt", "Windows-Edition", "Windows-Release",
+                "Windows-Build", "Windows-Architektur"];
+
+        if (eventObservation is not null &&
+            kind is AetherAgentRegistry.UserQuestionKind.Anomalies or
+                AetherAgentRegistry.UserQuestionKind.ActionNeeded or
+                AetherAgentRegistry.UserQuestionKind.SystemStatus)
+            AddFact("Windows", "Ereignisbeobachtung", fact =>
+                    "Windows-Ereignisbeobachtung: " + fact.Value +
+                    (eventObservation.QueryTruncated ? "; vollständige Gesamtzahl unbekannt" : ""));
+        else if (eventObservationMissing && findings.Count < 3)
+            findings.Add(new("Die Windows-Ereignisabfrage ist im aktuellen Snapshot nicht verfügbar; " +
+                "das Fehlen passender Ereignisse ist deshalb nicht belegt.",
+                FabricProof.Undecidable, [], []));
+        if (kind is AetherAgentRegistry.UserQuestionKind.Performance or
+            AetherAgentRegistry.UserQuestionKind.SystemStatus or AetherAgentRegistry.UserQuestionKind.ActionNeeded)
+            Add("cpuPercent", item => Number(item, out var value)
+                ? $"CPU-Auslastung: {value.ToString("0.0", CultureInfo.GetCultureInfo("de-DE"))} Prozent."
+                : null);
+        if (kind is not AetherAgentRegistry.UserQuestionKind.Network and not AetherAgentRegistry.UserQuestionKind.Storage)
+            AddFact("RAM", "verfügbarProzent", fact =>
+                $"Arbeitsspeicher: {fact.Value} verfügbar, Zustand {fact.State}.");
+        if (kind is AetherAgentRegistry.UserQuestionKind.Performance or
+            AetherAgentRegistry.UserQuestionKind.Storage or
+            AetherAgentRegistry.UserQuestionKind.SystemStatus or
+            AetherAgentRegistry.UserQuestionKind.Anomalies or
+            AetherAgentRegistry.UserQuestionKind.ActionNeeded)
+            AddFact("Storage", "freiProzent", fact =>
+                $"Systemvolume: {fact.Value} frei, Zustand {fact.State}.");
+        if (kind is AetherAgentRegistry.UserQuestionKind.Storage or AetherAgentRegistry.UserQuestionKind.SystemStatus)
+        {
+            Add("volumeFreePercent", item => Number(item, out var value)
+                ? $"Systemvolume: {value.ToString("0.0", CultureInfo.GetCultureInfo("de-DE"))} Prozent frei."
+                : null);
+            Add("physicalStorageStatus", item => string.IsNullOrWhiteSpace(item.Value)
+                ? null : "Speicherinventar wurde gelesen: " + item.Value);
+        }
+        if (kind == AetherAgentRegistry.UserQuestionKind.Network)
+            Add("activeNetworkAdapters", item => Number(item, out var value)
+                ? $"Aktive Netzwerkadapter: {value:0}. Internet- und Managererreichbarkeit sind damit nicht bewiesen."
+                : null);
+        if (kind == AetherAgentRegistry.UserQuestionKind.Guardian)
+        {
+            Add("guardianOpenCases", item => Number(item, out var value)
+                ? value == 0 ? "Guardian: kein offener Fall." : $"Guardian: {value:0} offene Fälle." : null);
+            Add("guardianRecentActions", item => Number(item, out var value)
+                ? $"Guardian-Aktionen in den letzten 24 Stunden: {value:0}." : null);
+        }
+        if (kind == AetherAgentRegistry.UserQuestionKind.Other)
+        {
+            Add("cpuPercent", item => Number(item, out var value)
+                ? $"CPU-Auslastung: {value.ToString("0.0", CultureInfo.GetCultureInfo("de-DE"))} Prozent."
+                : null);
+            Add("freeBytes", item => long.TryParse(item.Value, NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out var value)
+                ? $"Freier Speicher: {Bytes(value)}."
+                : null);
+            Add("memoryAvailableBytes", item => long.TryParse(item.Value, NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out var value)
+                ? $"Arbeitsspeicher verfügbar: {Bytes(value)}."
+                : null);
+            if (eventObservation is not null)
+                AddFact("Windows", "Ereignisbeobachtung", fact =>
+                    "Windows-Ereignisbeobachtung: " + fact.Value);
+        }
+        if (findings.Count == 0)
+        {
+            summary = "AETHER kann diese Frage anhand der verfügbaren aktuellen Messbelege nicht belastbar beantworten; passende Zustandsmessungen fehlen.";
+            findings.Add(new("Für diese Frage liegen keine passenden aktuellen Messbelege für eine qualifizierte Bewertung vor.",
+                FabricProof.Undecidable, [], []));
+        }
+
+        var recommendation = ImmutableArray.Create(kind == AetherAgentRegistry.UserQuestionKind.Performance && cpu is null
+            ? "Eine weitere lesende Prüfung aktueller CPU-, Prozess- und Datenträgeraktivität kann die Lastquelle eingrenzen."
+            : kind == AetherAgentRegistry.UserQuestionKind.WindowsIdentity &&
+                !windowsIdentityMissing.IsEmpty
+            ? "Eine lesende Aktualisierung kann die fehlenden Windows-Identitätsangaben erfassen."
+            : hasIssue
+                ? "Eine weitere lesende AETHER-Prüfung kann den auffälligen Bereich eingrenzen."
+                : findings.Any(finding => finding.Proof == FabricProof.Undecidable)
+                    ? "Eine lesende AETHER-Prüfung kann die fehlenden passenden Messdaten erheben."
+                    : "Derzeit ist kein zusätzlicher Eingriff anhand der verfügbaren Daten begründet.");
+        var missing = evidence.Where(item => item.Metadata.Availability != DataAvailability.Available)
+            .Select(item => item.Field + ": nicht verfügbar").Distinct().Take(6).ToImmutableArray();
+        if (findings.Any(finding => finding.Proof == FabricProof.Undecidable))
+            missing = missing.Add("Passende aktuelle Zustandsmessungen: nicht verfügbar");
+        missing = missing.AddRange(windowsIdentityMissing);
+        if (eventObservationMissing)
+            missing = missing.Add("Windows-Ereignisbeobachtung: nicht verfügbar");
+        if (eventObservation is { QueryTruncated: true })
+            missing = missing.Add($"Windows-Ereignisabfrage: Abfragegrenze {eventObservation.QueryLimit} erreicht; vollständige Anzahl unbekannt");
+        if (kind == AetherAgentRegistry.UserQuestionKind.Performance)
+        {
+            if (cpu is null && !missing.Any(item =>
+                    item.StartsWith("cpuPercent:", StringComparison.Ordinal) ||
+                    item.StartsWith("Aktuelle CPU-Auslastung:", StringComparison.Ordinal)))
+                missing = missing.Add("Aktuelle CPU-Auslastung: nicht verfügbar");
+            if (!available.Any(item => item.Field.StartsWith("process.", StringComparison.OrdinalIgnoreCase) ||
+                    item.Field is "processCpuPercent" or "processMemoryBytes"))
+                missing = missing.Add("Einzelprozessdaten: nicht verfügbar");
+            if (!available.Any(item => item.Field == "diskIoBytesPerSecond"))
+                missing = missing.Add("Datenträger-I/O: nicht gemessen");
+        }
+        return new(1, "de", summary, findings.ToImmutable(),
+            missing, recommendation);
     }
 }
 
 public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
 {
+    internal static void ValidateSemanticCompleteness(FabricFastAssistantAnswer answer, string input,
+        ImmutableArray<FabricEvidence> evidence)
+    {
+        var kind = AetherAgentRegistry.ClassifyUserQuestion(input);
+        var findings = answer.Findings.Select(finding => new
+        {
+            finding.Text,
+            EvidenceIds = finding.Evidence.Concat(finding.Claims.IsDefault
+                ? [] : finding.Claims.SelectMany(claim => claim.Evidence)).ToHashSet()
+        }).ToArray();
+        var text = string.Join("\n", findings.Select(finding => finding.Text));
+        var eventObservationEvidence = evidence.FirstOrDefault(item =>
+            item.Field == "windowsEventObservation" && item.Value is not null);
+        var eventApplicable = kind is AetherAgentRegistry.UserQuestionKind.SystemStatus or
+            AetherAgentRegistry.UserQuestionKind.Anomalies or
+            AetherAgentRegistry.UserQuestionKind.ActionNeeded;
+        if (eventApplicable)
+        {
+            if (eventObservationEvidence is not null)
+            {
+                var observation = AetherToolBroker.ValidateWindowsEventObservation(eventObservationEvidence.Value!);
+                var citedEventFinding = findings.FirstOrDefault(finding =>
+                    finding.EvidenceIds.Contains(eventObservationEvidence.Id) &&
+                    HasEventTerms(finding.Text));
+                var covered = citedEventFinding is not null;
+                if (covered && observation.QueryStatus == "complete" &&
+                    observation.MatchingEventCountLowerBound == 0)
+                    covered = Regex.IsMatch(citedEventFinding!.Text, @"(?i)\b(?:keine|null|0)\b",
+                        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                else if (covered && observation.QueryStatus == "unavailable")
+                    covered = Regex.IsMatch(citedEventFinding!.Text,
+                        @"(?i)\b(?:nicht verfügbar|nicht erhoben|unentscheidbar|fehlgeschlagen)\b",
+                        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                else if (covered && observation.MatchingEventCountLowerBound is > 0)
+                    covered = Regex.IsMatch(citedEventFinding!.Text, @"(?i)\b(?:beobachten|ereignis|fehler)\w*\b",
+                            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)) &&
+                        !Regex.IsMatch(citedEventFinding.Text,
+                            @"(?i)\bkeine\b.{0,40}\b(?:auffällig\w*|fehler\w*|ereignis\w*)",
+                            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                if (!covered)
+                    throw SemanticError("Windows-Ereignisbeobachtung",
+                        "Die aktuelle Windows-Ereignisbeobachtung oder ihr Unsicherheitsstatus fehlt.");
+
+                if ((observation.MatchingEventCountLowerBound is > 0 ||
+                     observation.QueryStatus == "unavailable") &&
+                    Regex.IsMatch(answer.Summary,
+                         @"(?i)\b(?:unauffällig|keine\b.{0,40}\b(?:auffällig\w*|fehler\w*|ereignis\w*))",
+                        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+                    throw SemanticError("Windows-Ereignisbeobachtung",
+                        "Die Gesamtbewertung widerspricht der aktuellen Ereignisbeobachtung.");
+            }
+        }
+
+        var qualifiedFacts = AetherContextManager.BuildQualifiedFacts(input, evidence, DateTimeOffset.UtcNow);
+        foreach (var fact in qualifiedFacts.Where(item => item.Relevance == "Mandatory" &&
+                     item.Category is not "Windows"))
+        {
+            var category = fact.Category switch
+            {
+                "RAM" => @"\b(?:ram|arbeitsspeicher)\b",
+                "CPU" => @"\bcpu\b",
+                "Storage" => @"\b(?:laufwerk|systemvolume|speicher)\w*\b",
+                "Guardian" => @"\bguardian\b",
+                _ => @"\b" + Regex.Escape(fact.Category) + @"\b"
+            };
+            if (!findings.Any(finding => fact.EvidenceIds.Any(finding.EvidenceIds.Contains) &&
+                    Regex.IsMatch(finding.Text, category, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                        TimeSpan.FromMilliseconds(100))))
+                throw SemanticError(fact.Category,
+                    $"Der qualifizierte Pflichtbefund {fact.Category}/{fact.Name} fehlt oder ist nicht belegt.");
+        }
+
+        if (kind == AetherAgentRegistry.UserQuestionKind.Performance)
+        {
+            foreach (var limitation in AetherContextManager.FastAssistantLimitations(input, evidence))
+            {
+                var required = limitation switch
+                {
+                    var value when value.Contains("Prozess", StringComparison.OrdinalIgnoreCase) =>
+                        @"\b\w*prozess\w*\b.*\b(?:nicht|keine|fehlen|verfügbar)\w*\b|\b(?:nicht|keine|fehlen|verfügbar)\w*\b.*\b\w*prozess\w*\b",
+                    var value when value.Contains("Storage-I/O", StringComparison.OrdinalIgnoreCase) =>
+                        @"\b(?:storage-)?i/o\b.*\b(?:nicht|keine|fehlen|verfügbar)\w*\b|\b(?:nicht|keine|fehlen|verfügbar)\w*\b.*\b(?:storage-)?i/o\b",
+                    var value when value.Contains("Trend", StringComparison.OrdinalIgnoreCase) =>
+                        @"\b(?:cpu|trend|dauer|momentaufnahme)\w*\b",
+                    var value when value.Contains("CPU-Auslastung", StringComparison.OrdinalIgnoreCase) =>
+                        @"\bcpu\b.*\b(?:nicht|keine|fehlen|verfügbar)\w*\b|\b(?:nicht|keine|fehlen|verfügbar)\w*\b.*\bcpu\b",
+                    var value when value.Contains("RAM-", StringComparison.OrdinalIgnoreCase) =>
+                        @"\b(?:ram|arbeitsspeicher)\b.*\b(?:nicht|keine|fehlen|verfügbar)\w*\b|\b(?:nicht|keine|fehlen|verfügbar)\w*\b.*\b(?:ram|arbeitsspeicher)\b",
+                    _ => @"\b(?:systemvolume|speicher|laufwerk|volume)\w*\b.*\b(?:nicht|keine|fehlen|verfügbar)\w*\b|\b(?:nicht|keine|fehlen|verfügbar)\w*\b.*\b(?:systemvolume|speicher|laufwerk|volume)\w*\b"
+                };
+                if (!Regex.IsMatch(text, required,
+                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+                    throw SemanticError("Performance-Limitierung", limitation);
+            }
+        }
+
+        static FabricContractException SemanticError(string category, string detail) =>
+            new("Semantic-Completeness", detail, "semanticCompleteness", category, "fehlend",
+                $"Ergänze ausschließlich den fehlenden Pflichtbefund {category}; erhalte Summary, Empfehlungen und alle bestehenden Befunde unverändert.");
+    }
+
+    internal static void EnsureSemanticRepairPreservesAnswer(FabricFastAssistantAnswer before,
+        FabricFastAssistantAnswer after)
+    {
+        static string Serialize(object value) => JsonSerializer.Serialize(value, FabricJson.Options);
+        if (!string.Equals(before.Summary, after.Summary, StringComparison.Ordinal) ||
+            !before.Recommendations.SequenceEqual(after.Recommendations, StringComparer.Ordinal))
+            throw new FabricContractException("Semantic-Repair",
+                "Semantic-Repair darf Summary und Empfehlungen nicht verändern.");
+        var originalFindings = before.Findings.Select(Serialize).ToArray();
+        var remaining = after.Findings.Select(Serialize).ToList();
+        foreach (var original in originalFindings)
+        {
+            var index = remaining.FindIndex(value => string.Equals(value, original, StringComparison.Ordinal));
+            if (index < 0)
+                throw new FabricContractException("Semantic-Repair",
+                    "Semantic-Repair hat einen bereits validierten Befund verändert oder entfernt.");
+            remaining.RemoveAt(index);
+        }
+        if (remaining.Count != 1)
+            throw new FabricContractException("Semantic-Repair",
+                "Semantic-Repair darf ausschließlich einen ergänzenden Pflichtbefund hinzufügen.");
+    }
+
     public async Task<FabricAssistantResult> AnswerAsync(string input, ImmutableArray<Guid> targets,
         ImmutableArray<FabricEvidence> evidence, ImmutableArray<FabricCitation> citations, FabricModel model,
         IAetherInferenceProvider provider, string routing, FabricMode mode, CancellationToken token,
@@ -1840,14 +2205,18 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
         var visibleEvidence = sourceEvidence;
         var contextManager = new AetherContextManager();
         var role = AetherAgentRegistry.RoleFor(input);
+        var modelInput = role == FabricModelRole.FastAssistant
+            ? AetherAgentRegistry.NormalizeFastAssistantInput(input)
+            : input;
         string context;
         if (role == FabricModelRole.FastAssistant)
         {
             sourceEvidence = AetherContextManager.WithCanonicalWindowsIdentity(sourceEvidence);
             sourceEvidence = AetherContextManager.WithCanonicalStorageSummaries(sourceEvidence);
             visibleEvidence = AetherContextManager.FastAssistantEvidenceScope(sourceEvidence);
-            visibleEvidence = AetherContextManager.FocusFastAssistantScope(input, visibleEvidence);
-            context = contextManager.BuildFastAssistant(input, targets, sourceEvidence, visibleEvidence);
+            visibleEvidence = AetherContextManager.FocusFastAssistantScope(input, visibleEvidence, sourceEvidence);
+            context = contextManager.BuildFastAssistant(modelInput, targets, sourceEvidence, visibleEvidence,
+                AetherAgentRegistry.ClassifyUserQuestion(input));
         }
         else
         {
@@ -1862,18 +2231,80 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
         token.ThrowIfCancellationRequested();
         var task = role == FabricModelRole.FastAssistant ? "assistant-report" : "diagnosis-report";
         var promptHash = AetherPromptRegistry.HashFor(task, context);
+        diagnostics?.Update(d => d.ContextCharacters = context.Length);
         if (model.Id == AetherModelRegistry.Fallback.Id)
         {
             token.ThrowIfCancellationRequested();
-            return new(AetherAnswerValidator.Deterministic(evidence), model.Id, provider.Info.Id, routing,
+            return new(AetherAnswerValidator.Deterministic(input, evidence), model.Id, provider.Info.Id, routing,
                 promptHash, context.Length, null, null, watch.Elapsed.TotalMilliseconds,
-                null, null, null, before, Environment.WorkingSet, false, "Feste Quellenzuordnung; kein Sprachmodell");
+                null, null, null, before, Environment.WorkingSet, false, "Feste Quellenzuordnung; kein Sprachmodell")
+            { DeterministicFallback = true };
         }
         var maximumOutputTokens = role == FabricModelRole.FastAssistant ? 1536 : 2048;
         promptHash = AetherPromptRegistry.HashFor(task, context);
         var inferenceSucceeded = false;
         var validationStarted = false;
         var validatingRepair = false;
+        DateTimeOffset? inferenceRequestSentAt = null;
+        DateTimeOffset? firstTokenReceivedAt = null;
+        DateTimeOffset? lastTokenReceivedAt = null;
+        DateTimeOffset? repairInferenceRequestSentAt = null;
+        DateTimeOffset? repairFirstTokenReceivedAt = null;
+        DateTimeOffset? repairLastTokenReceivedAt = null;
+        void ObserveInferenceMilestone(FabricInferenceMilestone milestone, DateTimeOffset at)
+        {
+            var repair = validatingRepair;
+            var requestSentAt = repair ? repairInferenceRequestSentAt : inferenceRequestSentAt;
+            var firstTokenAt = repair ? repairFirstTokenReceivedAt : firstTokenReceivedAt;
+            var lastTokenAt = repair ? repairLastTokenReceivedAt : lastTokenReceivedAt;
+            switch (milestone)
+            {
+                case FabricInferenceMilestone.RequestSent:
+                    if (repair) repairInferenceRequestSentAt = at;
+                    else inferenceRequestSentAt = at;
+                    diagnostics?.Update(d =>
+                    {
+                        if (repair) d.RepairInferenceRequestSent = FabricPhaseTiming.At(at, "Sent");
+                        else d.InferenceRequestSent = FabricPhaseTiming.At(at, "Sent");
+                    });
+                    break;
+                case FabricInferenceMilestone.FirstTokenReceived:
+                    if (repair) repairFirstTokenReceivedAt = at;
+                    else firstTokenReceivedAt = at;
+                    diagnostics?.Update(d =>
+                    {
+                        var startedAt = requestSentAt ?? at;
+                        var timing = FabricPhaseTiming.From(startedAt, at,
+                            Math.Max(0, (at - startedAt).TotalMilliseconds), "Received");
+                        if (repair) d.RepairFirstTokenReceived = timing;
+                        else d.FirstTokenReceived = timing;
+                    });
+                    break;
+                case FabricInferenceMilestone.LastTokenReceived:
+                    if (repair) repairLastTokenReceivedAt = at;
+                    else lastTokenReceivedAt = at;
+                    diagnostics?.Update(d =>
+                    {
+                        var startedAt = firstTokenAt ?? requestSentAt ?? at;
+                        var timing = FabricPhaseTiming.From(startedAt, at,
+                            Math.Max(0, (at - startedAt).TotalMilliseconds),
+                            firstTokenAt is null ? "NoContent" : "Received");
+                        if (repair) d.RepairLastTokenReceived = timing;
+                        else d.LastTokenReceived = timing;
+                    });
+                    break;
+                case FabricInferenceMilestone.Completed:
+                    diagnostics?.Update(d =>
+                    {
+                        var startedAt = lastTokenAt ?? requestSentAt ?? at;
+                        var timing = FabricPhaseTiming.From(startedAt, at,
+                            Math.Max(0, (at - startedAt).TotalMilliseconds), "Completed");
+                        if (repair) d.RepairInferenceCompleted = timing;
+                        else d.InferenceCompleted = timing;
+                    });
+                    break;
+            }
+        }
         try
         {
             diagnostics?.Update(d =>
@@ -1886,7 +2317,8 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
             });
             var request = new FabricRequest(1, Guid.NewGuid(), task, "de", context,
                 promptHash, model.Id, Math.Min(8192, model.DeclaredContextTokens),
-                maximumOutputTokens, 60, DataClassification.Sensitive);
+                maximumOutputTokens, 60, DataClassification.Sensitive)
+            { ObserveInferenceMilestone = ObserveInferenceMilestone };
             async Task<FabricResponse> InferWithTransientRetryAsync(FabricRequest inferenceRequest, bool refreshHardware)
             {
                 // Bounded retries after transient local-runtime server errors; identical request and scope.
@@ -1922,8 +2354,6 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
             });
             token.ThrowIfCancellationRequested();
             progress?.Report(FabricProgressPhase.ValidatingAnswer);
-            validationStarted = true;
-            diagnostics?.Update(d => d.ValidatorStarted = true);
             FabricAssistantAnswer? answer = null;
             FabricDiagnosticReport? report = null;
             FabricFastAssistantAnswer? initialFastCandidate = null;
@@ -1931,22 +2361,77 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
             FabricFastAssistantAnswer? acceptedFastCandidate = null;
             void ValidateResponse(string json)
             {
+                var repair = validatingRepair;
+                var validationAt = DateTimeOffset.UtcNow;
+                var validationWatch = Stopwatch.StartNew();
+                var succeeded = false;
+                var timedOut = false;
+                validationStarted = true;
+                diagnostics?.Update(d =>
+                {
+                    d.ValidatorStarted = true;
+                    if (repair) d.RepairValidationStarted = FabricPhaseTiming.At(validationAt, "Started");
+                    else d.ValidationStarted = FabricPhaseTiming.At(validationAt, "Started");
+                });
+                try
+                {
                 if (task == "assistant-report")
                 {
                     var candidate = FabricJson.ParseModel<FabricFastAssistantAnswer>(json, "FastAssistant-JSON");
+                    candidate = RemoveUncitedStorage(candidate, visibleEvidence, sourceEvidence);
+                    if (validatingRepair ||
+                        AetherAgentRegistry.ClassifyUserQuestion(input) is
+                            AetherAgentRegistry.UserQuestionKind.Anomalies or
+                            AetherAgentRegistry.UserQuestionKind.ActionNeeded or
+                            AetherAgentRegistry.UserQuestionKind.SystemStatus)
+                        candidate = RemoveUnqualifiedEventClaims(candidate, visibleEvidence);
+                    if (!validatingRepair)
+                        candidate = RemoveInternalPipelineText(candidate, visibleEvidence);
                     candidate = CanonicalizeClaimShapes(candidate, visibleEvidence, sourceEvidence, diagnostics);
                     if (!validatingRepair)
                     {
                         candidate = AddRequestedIdentityFindings(candidate, input, visibleEvidence, sourceEvidence,
                             diagnostics);
                     }
+                    if (AetherAgentRegistry.ClassifyUserQuestion(input) ==
+                            AetherAgentRegistry.UserQuestionKind.Performance &&
+                        !candidate.Findings.SelectMany(finding => finding.Claims).Any(claim =>
+                            claim.ClaimType == "Measurement" &&
+                            claim.Subject is "cpuPercent" or "memoryAvailableBytes" or "memoryTotalBytes" or
+                                "gpuVramAvailableBytes" or "gpuVramTotalBytes"))
+                        throw new FabricContractException("FastAssistant-Schema",
+                            "Die Auslastungsfrage benötigt mindestens einen aktuell belegten CPU-, RAM- oder GPU-Messwert.",
+                            "findings", "mindestens ein Auslastungsmesswert", "nur Identitätsangaben");
                     if (validatingRepair) repairFastCandidate = candidate;
                     else initialFastCandidate = candidate;
                     answer = AetherAnswerValidator.ParseFastAssistant(candidate, visibleEvidence, sourceEvidence);
-                    acceptedFastCandidate = candidate;
+                    ValidateSemanticCompleteness(candidate, input, visibleEvidence);
+                    acceptedFastCandidate = validatingRepair
+                        ? RemoveInternalPipelineText(candidate, visibleEvidence)
+                        : candidate;
+                    if (validatingRepair && !ReferenceEquals(acceptedFastCandidate, candidate))
+                        answer = AetherAnswerValidator.ParseFastAssistant(
+                            acceptedFastCandidate, visibleEvidence, sourceEvidence);
                 }
                 else
                     report = AetherDiagnosisContractValidator.Parse(json, visibleEvidence, context);
+                    succeeded = true;
+                }
+                finally
+                {
+                    validationWatch.Stop();
+                    timedOut = validationWatch.Elapsed > FabricRuntimeTimeouts.Validation;
+                    var completedAt = DateTimeOffset.UtcNow;
+                    diagnostics?.Update(d =>
+                    {
+                        var timing = FabricPhaseTiming.From(validationAt, completedAt,
+                            validationWatch.Elapsed.TotalMilliseconds,
+                            timedOut ? "Timeout" : succeeded ? "Succeeded" : "Rejected");
+                        if (repair) d.RepairValidationCompleted = timing;
+                        else d.ValidationCompleted = timing;
+                    });
+                }
+                if (timedOut) throw new FabricRuntimeTimeoutException("Validation");
             }
             var initialOutputTruncated = IsOutputTruncated(response.DoneReason);
             FabricContractException? initialValidationError = null;
@@ -2082,6 +2567,13 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
                 else if (!initialOutputTruncated && task == "assistant-report" && initialFastCandidate is not null)
                     repairContext["previousAnswer"] =
                         JsonSerializer.SerializeToNode(initialFastCandidate, FabricJson.Options);
+                if (initialValidationError?.Field == "semanticCompleteness")
+                    repairContext["repairTarget"] = JsonSerializer.SerializeToNode(new
+                    {
+                        kind = "semanticCompleteness",
+                        category = initialValidationError.Expected,
+                        immutableParts = new[] { "summary", "recommendations", "existing findings" }
+                    }, FabricJson.Options);
                 var repairGuidance = initialValidationError?.RepairGuidance ?? initialValidationError?.Diagnostic ?? "";
                 var repairMeasurementValue = "";
                 var repairMeasurementUnit = "";
@@ -2109,7 +2601,9 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
                     scalarUnit = rejectedClaim.Property == "deviceCount" ? "devices" : "volumes";
                     canonicalCountRepair = true;
                 }
-                repairContext["repairInstruction"] = initialOutputTruncated && task == "assistant-report"
+                repairContext["repairInstruction"] = initialValidationError?.Field == "semanticCompleteness"
+                    ? $"Ergänze ausschließlich den fehlenden Pflichtbefund {initialValidationError.Expected}. Übernimm Summary, Empfehlungen und alle bestehenden findings exakt unverändert; füge genau einen belegten finding hinzu. Keine anderen Änderungen."
+                    : initialOutputTruncated && task == "assistant-report"
                     ? "Vorige Antwort abgeschnitten (done_reason=length). Gleicher Evidence-Scope; vollständiges JSON nach kompaktem Schema."
                     : initialOutputTruncated
                     ? "Vorige Antwort abgeschnitten (done_reason=length). Gleicher Evidence-Scope und Aktionskatalog; vollständiges JSON."
@@ -2145,6 +2639,7 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
                 {
                 progress?.Report(FabricProgressPhase.AnalyzingLocally);
                 diagnostics?.Update(d => { d.RepairRetryStarted = true; d.InferenceSucceeded = false; });
+                validatingRepair = true;
                 response = await InferWithTransientRetryAsync(repairRequest, refreshHardware: false).ConfigureAwait(false);
                 inferenceSucceeded = true;
                 request = repairRequest;
@@ -2161,9 +2656,12 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
                 if (IsOutputTruncated(response.DoneReason))
                     throw OutputTruncatedException();
                 progress?.Report(FabricProgressPhase.ValidatingAnswer);
-                validatingRepair = true;
                 void AcceptRepairedCandidate()
                 {
+                    repairFastCandidate = RemoveUncitedStorage(
+                        repairFastCandidate!, visibleEvidence, sourceEvidence);
+                    repairFastCandidate = RemoveUnqualifiedEventClaims(
+                        repairFastCandidate, visibleEvidence);
                     var fallbackInserted = false;
                     void EnsureFallbackFinding()
                     {
@@ -2198,6 +2696,15 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
                                 .Distinct().Order().ToArray();
                             repairFastCandidate = RemoveStorageFindings(repairFastCandidate, mergeIndexes,
                                 mergeError.Field!, visibleEvidence, sourceEvidence);
+                        }
+                        catch (FabricContractException mergeError) when (
+                            mergeError.Field is "eventGroup" or "systemErrors24h" or
+                                "maximumEventRepetitions24h")
+                        {
+                            diagnostics?.Update(d => d.RejectedFindingRemoved = true);
+                            repairFastCandidate = RemoveUnqualifiedEventClaims(
+                                repairFastCandidate, visibleEvidence);
+                            EnsureFallbackFinding();
                         }
                         catch (FabricContractException mergeError) when (
                             mergeError.RejectedClaim is { FindingIndex: >= 0 } mergeRejected &&
@@ -2369,6 +2876,9 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
                 else
                 {
                     ValidateResponse(response.Json);
+                    if (initialValidationError?.Field == "semanticCompleteness" &&
+                        initialFastCandidate is not null && repairFastCandidate is not null)
+                        EnsureSemanticRepairPreservesAnswer(initialFastCandidate, repairFastCandidate);
                     if (initialValidationError?.RejectedClaim is { } failedClaim &&
                         task == "assistant-report" && initialFastCandidate is not null &&
                         repairFastCandidate is not null)
@@ -2386,6 +2896,13 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
                         visibleEvidence, sourceEvidence);
                     acceptedFastCandidate = completedCandidate;
                 }
+            }
+            if (acceptedFastCandidate is not null)
+            {
+                acceptedFastCandidate = ImproveUserFacingSummary(acceptedFastCandidate, input);
+                ValidateSemanticCompleteness(acceptedFastCandidate, input, visibleEvidence);
+                answer = AetherAnswerValidator.ParseFastAssistant(
+                    acceptedFastCandidate, visibleEvidence, sourceEvidence);
             }
             diagnostics?.Update(d =>
             {
@@ -2433,16 +2950,68 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
                 ModelInferenceSucceeded = true, AttemptedModelId = model.Id
             };
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or
+        catch (Exception ex) when (ex is OllamaStreamException or HttpRequestException or JsonException or InvalidDataException or
             InvalidOperationException or UnauthorizedAccessException or FabricContractException or FabricResourceException ||
-            ex is OperationCanceledException && !token.IsCancellationRequested)
+            ex is FabricRuntimeTimeoutException || ex is OperationCanceledException && !token.IsCancellationRequested)
         {
+            var failureAt = DateTimeOffset.UtcNow;
             diagnostics?.Update(d =>
             {
                 d.InferenceSucceeded = inferenceSucceeded;
                 d.RealModel = inferenceSucceeded &&
                     provider.Info.Kind is not (FabricProviderKind.Mock or FabricProviderKind.Deterministic);
-                if (validationStarted) d.ValidatorSucceeded = false;
+                if (ex is OllamaStreamException streamError)
+                {
+                    d.FailureCategory = streamError.FailureKind.ToString();
+                    d.ExceptionType = streamError.GetType().FullName;
+                    d.ExceptionDetail = JsonSerializer.Serialize(new
+                    {
+                        streamError.FailureKind,
+                        streamError.ProviderErrorKind,
+                        streamError.ProviderErrorMessage,
+                        streamError.ChunkDiagnostic,
+                        innerExceptionType = streamError.InnerException?.GetType().FullName,
+                        innerExceptionMessage = streamError.InnerException?.Message
+                    }, FabricJson.Options);
+                }
+                if (ex is OllamaHttpException httpError)
+                {
+                    d.FailureCategory = httpError.Diagnostic.FailureKind.ToString();
+                    d.ExceptionType = httpError.GetType().FullName;
+                    d.ExceptionDetail = JsonSerializer.Serialize(new
+                    {
+                        httpError.Diagnostic,
+                        innerExceptionType = httpError.InnerException?.GetType().FullName
+                    }, FabricJson.Options);
+                    d.FallbackReason = "ProviderHttpFailure";
+                    d.FallbackDetail = $"Ollama meldete HTTP {httpError.Diagnostic.StatusCode?.ToString() ?? "Transport"} " +
+                        $"({httpError.Diagnostic.FailureKind}).";
+                }
+                if (validationStarted)
+                    d.ValidatorSucceeded = false;
+                if (ex is FabricRuntimeTimeoutException or OperationCanceledException)
+                {
+                    var activeRequestSentAt = validatingRepair
+                        ? repairInferenceRequestSentAt : inferenceRequestSentAt;
+                    var activeFirstTokenAt = validatingRepair
+                        ? repairFirstTokenReceivedAt : firstTokenReceivedAt;
+                    var activeLastTokenAt = validatingRepair
+                        ? repairLastTokenReceivedAt : lastTokenReceivedAt;
+                    d.FailureCategory = ex is FabricRuntimeTimeoutException phaseTimeout
+                        ? phaseTimeout.Phase + "Timeout"
+                        : activeRequestSentAt is null
+                            ? "InferencePreflightTimeout"
+                            : activeFirstTokenAt is null ? "FirstTokenTimeout" : "GenerationTimeout";
+                    if (ex is not FabricRuntimeTimeoutException { Phase: "Validation" })
+                    {
+                        var phaseStart = activeLastTokenAt ?? activeFirstTokenAt ??
+                            activeRequestSentAt ?? d.InferenceStartedAt ?? failureAt;
+                        var phase = FabricPhaseTiming.From(phaseStart, failureAt,
+                            Math.Max(0, (failureAt - phaseStart).TotalMilliseconds), d.FailureCategory);
+                        if (validatingRepair) d.RepairInferenceCompleted = phase;
+                        else d.InferenceCompleted = phase;
+                    }
+                }
                 if (ex is FabricContractException { Stage: "OutputTruncated" } truncated)
                 {
                     d.FallbackReason = "OutputTruncated";
@@ -3042,6 +3611,118 @@ public sealed class AetherAssistant(AetherInferenceScheduler scheduler)
             .Select(item => item.index);
     }
 
+    private static FabricFastAssistantAnswer RemoveUncitedStorage(
+        FabricFastAssistantAnswer answer, ImmutableArray<FabricEvidence> visibleEvidence,
+        ImmutableArray<FabricEvidence> sourceEvidence)
+    {
+        var candidate = answer;
+        if (!visibleEvidence.Any(item => item.Field == "physicalStorageSummary"))
+            candidate = RemoveUncitedStorage(candidate, "physicalStorageSummary");
+        if (!visibleEvidence.Any(item => item.Field == "volumeSummary"))
+            candidate = RemoveUncitedStorage(candidate, "volumeSummary");
+        return candidate;
+
+        FabricFastAssistantAnswer RemoveUncitedStorage(
+            FabricFastAssistantAnswer current, string field)
+        {
+            var indexes = StorageFindingIndexes(current, field).ToArray();
+            var cleaned = indexes.Length == 0 ? current :
+                current with { Findings = current.Findings.Where((_, index) =>
+                    !indexes.Contains(index)).ToImmutableArray() };
+            if (cleaned.Findings.IsEmpty && !visibleEvidence.IsEmpty)
+                cleaned = cleaned with { Findings = [CanonicalAvailabilityFinding(visibleEvidence[0])] };
+            return RemoveUncitedStorageText(cleaned);
+        }
+    }
+
+    private static FabricFastAssistantAnswer RemoveUnqualifiedEventClaims(
+        FabricFastAssistantAnswer answer, ImmutableArray<FabricEvidence> visibleEvidence)
+    {
+        var eventEvidenceIds = visibleEvidence.Where(item =>
+                AetherToolBroker.IsEventGroupField(item.Field) || item.Field == "windowsEventObservation")
+            .Select(item => item.Id).ToHashSet();
+        var indexes = answer.Findings.Select((finding, index) => (finding, index))
+            .Where(item =>
+                (HasEventTerms(item.finding.Text) ||
+                 item.finding.Claims.Any(claim =>
+                     claim.Subject.StartsWith("eventGroup.", StringComparison.Ordinal) ||
+                     claim.Subject is "eventGroup")) &&
+                !item.finding.Evidence.Any(eventEvidenceIds.Contains))
+            .Select(item => item.index).ToArray();
+        if (indexes.Length == 0) return answer;
+        var findings = answer.Findings.Where((_, index) => !indexes.Contains(index)).ToImmutableArray();
+        if (findings.IsEmpty && !visibleEvidence.IsEmpty)
+            findings = [CanonicalAvailabilityFinding(visibleEvidence[0])];
+        return answer with
+        {
+            Findings = findings,
+            Summary = "In den verfügbaren aktuellen Belegen ist keine eindeutige Auffälligkeit belegt.",
+            Recommendations = answer.Recommendations.Where(text =>
+                !HasEventTerms(text)).ToImmutableArray()
+        };
+    }
+
+    private static bool HasEventTerms(string text) =>
+        Regex.IsMatch(text, @"(?i)\b(?:ereignis|ereignisse|event|fehleranzahl|systemfehler)\w*\b",
+            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    private static FabricFastAssistantAnswer ImproveUserFacingSummary(
+        FabricFastAssistantAnswer answer, string input)
+    {
+        var kind = AetherAgentRegistry.ClassifyUserQuestion(input);
+        if (kind == AetherAgentRegistry.UserQuestionKind.SystemStatus &&
+            Regex.IsMatch(answer.Summary,
+                @"(?i)^(?:der aktuelle systemstatus wurde|systemstatus wurde|der aktuelle status wurde|.*zusammengefasst)",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+        {
+            var issue = answer.Findings.Any(finding =>
+                Regex.IsMatch(finding.Text, @"(?i)\b(?:hoch|knapp|kritisch|offen|fehler|problem)\w*\b",
+                    RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
+            return answer with
+            {
+                Summary = issue
+                    ? "Ein aktueller Systemwert verdient weitere Beobachtung; eine eindeutige Ursache ist aus den vorliegenden Belegen noch nicht ableitbar."
+                    : "AETHER erkennt auf Basis der verfügbaren aktuellen Messwerte keinen eindeutigen Ressourcenengpass."
+            };
+        }
+        if (kind != AetherAgentRegistry.UserQuestionKind.Anomalies ||
+            Regex.IsMatch(answer.Summary, @"(?i)\b(?:auffällig|unauffällig|stabil|keine aktuelle)\w*\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+            return answer;
+        var anomaly = answer.Findings.Any(finding =>
+            Regex.IsMatch(finding.Text, @"(?i)\b(?:hoch|knapp|kritisch|offen|fehlgeschlagen|fehler)\w*\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
+        return answer with
+        {
+            Summary = anomaly
+                ? "Die verfügbaren Belege zeigen einen Punkt, der genauer beobachtet werden sollte; eine eindeutige Ursache ist noch nicht belegt."
+                : "In den verfügbaren aktuellen Belegen ist keine eindeutige Auffälligkeit belegt."
+        };
+    }
+
+    private static FabricFastAssistantAnswer RemoveInternalPipelineText(
+        FabricFastAssistantAnswer answer, ImmutableArray<FabricEvidence> visibleEvidence)
+    {
+        static bool IsInternal(string text) =>
+            Regex.IsMatch(text, @"(?i)\b(?:abgelehnt|validator|validierung|claim|claims|repairtarget|repairinstruction|evidenceid|evidence scope|schemafehler|feld `|beleggebund)\w*\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        var findings = answer.Findings.Where(finding => !IsInternal(finding.Text)).ToImmutableArray();
+        if (findings.IsEmpty && !visibleEvidence.IsEmpty)
+            findings = [CanonicalAvailabilityFinding(visibleEvidence[0])];
+        return answer with
+        {
+            Findings = findings,
+            Summary = IsInternal(answer.Summary)
+                ? "Der aktuelle Systemstatus wurde anhand der verfügbaren Belege ausgewertet."
+                : answer.Summary,
+            Recommendations = answer.Recommendations.Where(text => !IsInternal(text)).ToImmutableArray()
+        };
+    }
+
+    private static FabricFastFinding CanonicalAvailabilityFinding(FabricEvidence evidence) =>
+        new("Ein aktueller Systembeleg ist verfügbar.", [evidence.Id],
+            [new("Status", "evidence", "availability", "Equals", "Available", "", [evidence.Id])]);
+
     private static void EnsureRepairPreservesOtherClaims(FabricFastAssistantAnswer initial,
         FabricFastAssistantAnswer repaired, FabricRejectedClaimDiagnostic rejectedClaim)
     {
@@ -3156,7 +3837,7 @@ public sealed class AetherModelLifecycle
         catch (Exception ex) { Set(model.Id, FabricModelLoadState.Error, "Server-/Identitätsprüfung nicht bestätigt: " + ex.Message, FabricModelOperation.Checking); throw; }
     }
     public async Task LoadAsync(FabricModel model, CompatibleInferenceProvider provider, AetherResourceGovernor governor,
-        CancellationToken token)
+        CancellationToken token, FabricRunDiagnostics? diagnostics = null)
     {
         var request = new FabricRequest(1, Guid.NewGuid(), "inventory-review", "de",
             AetherContextManager.ProfilePrompt(256), AetherPromptRegistry.Hash, model.Id,
@@ -3165,7 +3846,7 @@ public sealed class AetherModelLifecycle
         Set(model.Id, FabricModelLoadState.Loading, "Explizites Laden angefordert.", FabricModelOperation.Loading);
         try
         {
-            await provider.LoadAsync(model, token).ConfigureAwait(false);
+            await provider.LoadAsync(model, token, diagnostics).ConfigureAwait(false);
             Set(model.Id, FabricModelLoadState.Ready, "Server bestätigt Laden; gemeinsam genutzter Zustand kann sich ändern.", FabricModelOperation.Loading);
         }
         catch { Set(model.Id, FabricModelLoadState.Error, "Laden nicht bestätigt.", FabricModelOperation.Loading); throw; }
@@ -3220,7 +3901,13 @@ public sealed class AetherModelLifecycle
             });
             if (Status(model.Id).State == FabricModelLoadState.Ready)
             {
-                diagnostics?.Update(d => d.EnsureReadySucceeded = true);
+                var now = DateTimeOffset.UtcNow;
+                diagnostics?.Update(d =>
+                {
+                    d.EnsureReadySucceeded = true;
+                    d.ModelLoadRequested = FabricPhaseTiming.At(now, "NotRequired");
+                    d.ModelResident = FabricPhaseTiming.At(now, "AlreadyResident");
+                });
                 return;
             }
             progress?.Report(FabricProgressPhase.LoadingModel);
@@ -3229,7 +3916,7 @@ public sealed class AetherModelLifecycle
             diagnostics?.Update(d => { d.LoadStarted = true; d.ModelLoadStartedAt = loadStartedAt; });
             try
             {
-                await LoadAsync(model, provider, governor, deadline.Token).ConfigureAwait(false);
+                await LoadAsync(model, provider, governor, deadline.Token, diagnostics).ConfigureAwait(false);
                 diagnostics?.Update(d =>
                 {
                     d.LoadSucceeded = true; d.EnsureReadySucceeded = true;

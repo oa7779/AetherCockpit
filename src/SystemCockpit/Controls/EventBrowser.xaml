@@ -3,22 +3,24 @@
              xmlns:loc="clr-namespace:SystemCockpit.Services" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Resources>
         <ResourceDictionary>
-            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#E1EAF7"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
-            <Style TargetType="TextBox"><Setter Property="Background" Value="#080516"/><Setter Property="Foreground" Value="#E1EAF7"/><Setter Property="BorderBrush" Value="#7944B5"/><Setter Property="Padding" Value="8"/></Style>
-            <Style TargetType="Button"><Setter Property="Background" Value="{DynamicResource GlossButton}"/><Setter Property="Foreground" Value="#24FFE3"/><Setter Property="Padding" Value="10,7"/><Setter Property="Margin" Value="0,4,8,10"/></Style>
-            <Style TargetType="DataGrid"><Setter Property="Background" Value="#15102D"/><Setter Property="Foreground" Value="#E1EAF7"/><Setter Property="RowBackground" Value="#15102D"/><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="CanUserAddRows" Value="False"/>
-                <Setter Property="ColumnHeaderStyle"><Setter.Value><Style TargetType="DataGridColumnHeader"><Setter Property="Background" Value="#39204E"/><Setter Property="Foreground" Value="#24FFE3"/><Setter Property="Padding" Value="8"/></Style></Setter.Value></Setter>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource AetherBodyText}"/>
+            <Style TargetType="TextBox" BasedOn="{StaticResource NeonTextBox}"/>
+            <Style TargetType="Button" BasedOn="{StaticResource AetherSecondaryButton}">
+                <Setter Property="Margin" Value="0,4,8,10"/>
             </Style>
+            <Style TargetType="DataGrid" BasedOn="{StaticResource NeonDataGrid}"/>
         </ResourceDictionary>
     </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="180"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <StackPanel><TextBlock Text="{loc:DesktopLabel Ui.EventHeading}" FontSize="22" FontFamily="Consolas" Foreground="#D45CFF"/>
+        <StackPanel><TextBlock Text="{loc:DesktopLabel Ui.EventHeading}" Style="{StaticResource AetherPageTitle}"/>
             <TextBlock Text="{loc:DesktopLabel Layout.EventsNotice}" Foreground="#A8A4C5" Margin="0,8"/></StackPanel>
         <WrapPanel x:Name="QueryControls" Grid.Row="1">
             <ComboBox x:Name="Channel" Width="360" IsEditable="False" AutomationProperties.Name="{loc:DesktopLabel Ui.EventChannel}"/>
-            <TextBox x:Name="Days" Text="1" Width="50" Height="36" ToolTip="{loc:DesktopLabel Ui.EventDays}"/>
-            <TextBox x:Name="Limit" Text="500" Width="65" Height="36" ToolTip="{loc:DesktopLabel Ui.EventLimit}"/>
+            <TextBox x:Name="Days" Text="1" Width="50" Height="36" ToolTip="{loc:DesktopLabel Ui.EventDays}"
+                     AutomationProperties.Name="Ereigniszeitraum in Tagen"/>
+            <TextBox x:Name="Limit" Text="500" Width="65" Height="36" ToolTip="{loc:DesktopLabel Ui.EventLimit}"
+                     AutomationProperties.Name="Maximale Ereignisanzahl"/>
             <Button Content="{loc:DesktopLabel Layout.ReadChannel}" Click="ReadClicked"/>
             <Button Content="{loc:DesktopLabel Ui.ListChannels}" Click="ChannelsClicked"/>
             <Button Content="{loc:DesktopLabel Layout.EventDetails}" Click="FullDetailsClicked"/>
@@ -28,11 +30,13 @@
         <Grid Grid.Row="2" Margin="0,0,0,8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
             <TextBox x:Name="Search" TextChanged="FilterChanged" AutomationProperties.Name="{loc:DesktopLabel Layout.EventSearch}" ToolTip="{loc:DesktopLabel Layout.EventSearchTip}"/>
-            <ComboBox x:Name="Severity" Grid.Column="1" SelectedIndex="0" SelectionChanged="SeverityChanged">
+            <ComboBox x:Name="Severity" Grid.Column="1" SelectedIndex="0" SelectionChanged="SeverityChanged"
+                      AutomationProperties.Name="Ereignisschweregrad">
                 <ComboBoxItem Content="{loc:DesktopLabel Ui.AllLevels}"/><ComboBoxItem Content="{loc:DesktopLabel Layout.CriticalErrors}"/><ComboBoxItem Content="{loc:DesktopLabel Ui.Warnings}"/><ComboBoxItem Content="{loc:DesktopLabel Ui.InformationPlural}"/>
             </ComboBox>
         </Grid>
-        <DataGrid x:Name="Records" Grid.Row="3" SelectionChanged="Selected" SelectionMode="Single">
+        <DataGrid x:Name="Records" Grid.Row="3" SelectionChanged="Selected" SelectionMode="Single"
+                  AutomationProperties.Name="Gefundene Windows-Ereignisse">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="{loc:DesktopLabel Layout.Time}" Binding="{Binding LocalTime, StringFormat=MM-dd HH:mm:ss}" Width="150"/>
                 <DataGridTextColumn Header="{loc:DesktopLabel Ui.LevelColumn}" Binding="{Binding Severity}" Width="110"/>
@@ -41,6 +45,16 @@
                 <DataGridTextColumn Header="{loc:DesktopLabel Ui.MessageColumn}" Binding="{Binding Message}" Width="3*"/>
             </DataGrid.Columns>
         </DataGrid>
+        <TextBlock Grid.Row="3" Text="Keine passenden Ereignisse. Kanal und Zeitraum prüfen oder die Ereignisliste neu lesen."
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource ModernTextSecondary}"
+                   IsHitTestVisible="False">
+            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource AetherSecondaryText}">
+                <Setter Property="Visibility" Value="Collapsed"/>
+                <Style.Triggers><DataTrigger Binding="{Binding Items.Count, ElementName=Records}" Value="0">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger></Style.Triggers>
+            </Style></TextBlock.Style>
+        </TextBlock>
         <TextBox x:Name="Details" Grid.Row="4" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" Foreground="#83FFB0" Margin="0,12,0,0" AutomationProperties.Name="{loc:DesktopLabel Ui.EventBrowserDetails}"/>
         <TextBlock x:Name="Status" Grid.Row="5" Text="{loc:DesktopLabel Layout.EventsInitial}" Foreground="#32D5FF" Margin="0,8"/>
     </Grid>

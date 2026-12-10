@@ -115,10 +115,11 @@ internal static class ManagedActionTests
             !SystemCockpit.ControlCenterWindow.UpdatePlanFresh(now.AddMinutes(1), now),
             "Local update plans expire exactly after one hour and reject missing/future timestamps");
         var actions = ManagedActionCatalog.All;
-        Check(actions.Count == 25 && actions.Select(a => a.Id).Distinct(StringComparer.Ordinal).Count() == actions.Count,
+        Check(actions.Count == 28 && actions.Select(a => a.Id).Distinct(StringComparer.Ordinal).Count() == actions.Count,
             "Managed action IDs are complete and unique");
-        Check(actions.Where(a => a.CanAutoRepair).Select(a => a.Id).SequenceEqual(["dns-cache-clear"]) &&
-            ManagedActionCatalog.Get("dns-cache-clear").ChangesSystem, "Only DNS cache clear can be approved for auto repair");
+        Check(actions.All(a => !a.CanAutoRepair) &&
+            ManagedActionCatalog.Get("dns-cache-clear").ChangesSystem,
+            "System-changing managed actions require local approval and are never remotely auto-repaired");
         Check(ManagedActionCatalog.Get("dns-cache-clear").RequiredCommands.SequenceEqual(["Clear-DnsClientCache"]),
             "DNS repair only requires the narrow cache-clear cmdlet");
         Check(actions.All(a => a.RequiredCommands.Length > 0 && a.Script.Length > 0 &&
@@ -138,6 +139,24 @@ internal static class ManagedActionTests
             !update.Script.Contains(".Download("), "Update search reveals exact offers but never installs, downloads or accepts licenses");
         Check(new[] { "updates=", "updateId=", "eulaText=", "eulaHash=", "driverManufacturer=", "SHA256", "UTF8", "ServerSelection=0" }
             .All(update.Script.Contains), "Update search exposes exact EULA hashes and driver offers from configured source");
+        var threats = ManagedActionCatalog.Get("defender-threats");
+        Check(!threats.ChangesSystem && !threats.CanAutoRepair &&
+            threats.Script.Contains("Get-MpThreatDetection") && threats.Script.Contains("ThreatID") &&
+            !threats.Script.Contains("Resources") && !threats.Script.Contains("Start-MpScan"),
+            "Defender threat monitoring is read-only and does not trigger a scan");
+        var defenderStatus = ManagedActionCatalog.Get("defender-status");
+        var firewallStatus = ManagedActionCatalog.Get("firewall-status");
+        var securityEvents = ManagedActionCatalog.Get("defender-security-events");
+        Check(!defenderStatus.ChangesSystem && defenderStatus.Script.Contains("AMRunningMode") &&
+            defenderStatus.Script.Contains("signatureUpdated") && defenderStatus.Script.Contains("management"),
+            "Defender health exposes protection, engine, signature, scan, and management state read-only");
+        Check(!firewallStatus.ChangesSystem && firewallStatus.Script.Contains("DefaultInboundAction") &&
+            !firewallStatus.Script.Contains("Get-NetFirewallRule"),
+            "Firewall health collects bounded profiles without changing rules");
+        Check(!securityEvents.ChangesSystem &&
+            securityEvents.Script.Contains("Windows Defender/Operational") &&
+            securityEvents.Script.Contains("Id=1116") && !securityEvents.Script.Contains("Set-MpPreference"),
+            "Threat correlation reads only bounded Defender detection events");
         var install = ManagedActionCatalog.Get("windows-update-install");
         Check(install.ChangesSystem && !install.CanAutoRepair, "Typed update installation requires approval and cannot auto repair");
         try { ManagedActionRunner.RunAsync(install, CancellationToken.None).GetAwaiter().GetResult(); throw new InvalidOperationException("Untyped install accepted"); }

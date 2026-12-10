@@ -104,7 +104,8 @@ internal static class BootTests
 
         var shortcuts = File.ReadAllLines(installerPath)
             .Where(line => line.Contains("SystemCockpit.exe", StringComparison.Ordinal) &&
-                line.Contains("Name:", StringComparison.Ordinal))
+                line.TrimStart().StartsWith("Name:", StringComparison.Ordinal) &&
+                !line.Contains("TestProgramsDirectory", StringComparison.Ordinal))
             .ToArray();
         if (shortcuts.Length != 2 || shortcuts.Any(line =>
                 !line.Contains("IconFilename: \"{app}\\SystemCockpit.exe\"", StringComparison.Ordinal) ||

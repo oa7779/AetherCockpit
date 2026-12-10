@@ -1299,7 +1299,7 @@ internal static class GuardianTraceTests
         Check(area.Items.Cast<ComboBoxItem>().Select(item => item.Tag?.ToString()).SequenceEqual(new[]
             {
                 "Recovery Vault", "Change Journal", "Rollback Center", "Recovery Readiness", "Softwaremanifest",
-                "Installation Observer", "Update Intelligence", "Driver Guard", "Crash Lab", "Deep Trace",
+                "Installation Observer", "Update Intelligence", "Driver Guard", "Crash Lab", "Health Assessment", "Network Health", "Deep Trace",
                 "Maintenance Window", "Rescue Package"
             }), "localized Guardian labels retain stable internal route keys");
         var targetKind = (ComboBox)view.FindName("TargetKind");

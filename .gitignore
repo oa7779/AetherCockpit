@@ -11,3 +11,8 @@ dist/
 admin-token.txt
 enrollment-code.txt
 TestResults/
+.dotnet/
+/artifacts/*.gguf
+/artifacts/*.partial
+/artifacts/*.bundle
+/artifacts/archived-wallpapers/

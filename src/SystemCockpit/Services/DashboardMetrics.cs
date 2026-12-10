@@ -13,6 +13,7 @@ public sealed record ProcessMetric(string Name, int Id, double? CpuPercent, doub
     public double? PrivateMb { get; init; }
     public int? Session { get; init; }
     public DateTimeOffset ObservedAt { get; init; }
+    public bool? WindowsNotResponding { get; init; }
     public string CpuDisplay => CpuPercent is { } v ? $"{v:0.0}%" : "--";
     public double CpuLevel => CpuPercent ?? 0;
     public string MemoryDisplay => MemoryMb is { } v ? $"{v:0.0}" : "--";
@@ -43,6 +44,7 @@ public sealed class DashboardMetrics
         if (!GetPerformanceInfo(ref performance, performance.Size)) throw new Win32Exception(Marshal.GetLastWin32Error());
         var processes = new List<ProcessMetric>();
         var baseline = new Dictionary<int, (long, double, ulong, ulong)>();
+        IReadOnlySet<int>? hungProcessIds = ProcessInspector.HungProcessIds();
         IReadOnlyDictionary<int, int> parents;
         try { parents = ProcessNative.Parents(); }
         catch (Win32Exception ex) { Trace.TraceError("Prozesseltern: {0}", ex); issues.Add("Prozesseltern nicht lesbar: " + ex.NativeErrorCode); parents = new Dictionary<int, int>(); }
@@ -80,7 +82,8 @@ public sealed class DashboardMetrics
                     {
                         ParentPid = parents.TryGetValue(id, out var parent) ? parent : null,
                         PrivateMb = process.PrivateMemorySize64 / 1048576d, Session = process.SessionId,
-                        ObservedAt = DateTimeOffset.UtcNow
+                        ObservedAt = DateTimeOffset.UtcNow,
+                        WindowsNotResponding = hungProcessIds?.Contains(id)
                     });
                 }
                 catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)

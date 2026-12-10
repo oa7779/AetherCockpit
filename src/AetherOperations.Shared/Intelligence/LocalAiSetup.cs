@@ -93,6 +93,26 @@ public sealed record AetherProductModel(
 
 public sealed record AetherProductModelCatalogDocument(int Schema, int Version, ImmutableArray<AetherProductModel> Models);
 
+public enum AetherModelStoreAccess { ReadWrite, ReadOnly }
+
+internal sealed record AetherLocalAiAcceptanceProfile(
+    int Schema,
+    string RunId,
+    string RunRoot,
+    string ModelStorePath,
+    string OllamaHost,
+    AetherModelStoreAccess ModelStoreAccess,
+    string OwnershipPath,
+    string? ExpectedStoreIdentity = null,
+    string? ExpectedStoreType = null,
+    DateTimeOffset? ExpectedStoreCreatedAtUtc = null,
+    string? ExpectedModelId = null,
+    string? ExpectedModelDigest = null,
+    long? ExpectedPackageBytes = null,
+    ImmutableArray<string> ExpectedLayerDigests = default,
+    string? StoreVerificationStatus = null,
+    DateTimeOffset? LastVerifiedAtUtc = null);
+
 public static class AetherLocalAiStoreContract
 {
     public const string EnvironmentVariable = "OLLAMA_MODELS";
@@ -102,15 +122,43 @@ public static class AetherLocalAiStoreContract
     public const int AcceptanceTestPort = 11435;
     private const string AcceptanceProfileFileName = "aether-localai-acceptance.json";
     private static readonly Lazy<string?> AcceptanceProfileLocation = new(FindAcceptanceProfilePath);
-    private static readonly Lazy<AcceptanceProfile?> Acceptance = new(ReadAcceptanceProfile);
+    private static readonly Lazy<AetherLocalAiAcceptanceProfile?> Acceptance = new(ReadAcceptanceProfile);
 
     public static bool IsAcceptanceMode => Acceptance.Value is not null;
     public static string Host => Acceptance.Value?.OllamaHost ?? "127.0.0.1:11434";
-    public static string RootPath => Acceptance.Value?.StoreRoot ??
+    public static string RunId => Acceptance.Value?.RunId ?? "product";
+    public static string RootPath => Acceptance.Value?.RunRoot ??
         GetRootPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    public static string RunRoot => RootPath;
     public static string CatalogPath => Path.Combine(RootPath, "model-catalog.json");
-    public static string ModelStorePath => Path.Combine(RootPath, "models");
+    public static string ModelStorePath => Acceptance.Value?.ModelStorePath ??
+        Path.Combine(RootPath, "models");
+    public static string StoreOwnershipPath => Acceptance.Value?.OwnershipPath ??
+        Path.Combine(RootPath, OwnershipFileName);
+    public static AetherModelStoreAccess ModelStoreAccess =>
+        Acceptance.Value?.ModelStoreAccess ?? AetherModelStoreAccess.ReadWrite;
+    public static bool IsExternalReadOnlyModelStore =>
+        Acceptance.Value is { Schema: 2, ModelStoreAccess: AetherModelStoreAccess.ReadOnly };
+    public static string? ExpectedStoreIdentity => Acceptance.Value?.ExpectedStoreIdentity;
+    public static string? ExpectedModelId => Acceptance.Value?.ExpectedModelId;
+    public static string? ExpectedModelDigest => Acceptance.Value?.ExpectedModelDigest;
+    public static long? ExpectedPackageBytes => Acceptance.Value?.ExpectedPackageBytes;
+    public static ImmutableArray<string> ExpectedLayerDigests =>
+        Acceptance.Value?.ExpectedLayerDigests ?? [];
+    public static string? ExpectedStoreType => Acceptance.Value?.ExpectedStoreType;
+    public static DateTimeOffset? ExpectedStoreCreatedAtUtc =>
+        Acceptance.Value?.ExpectedStoreCreatedAtUtc;
+    public static DateTimeOffset? LastVerifiedAtUtc => Acceptance.Value?.LastVerifiedAtUtc;
     public static string? AcceptanceProfilePath => AcceptanceProfileLocation.Value;
+    internal static AetherLocalAiAcceptanceProfile? CurrentAcceptanceProfile => Acceptance.Value;
+
+    public static void EnsureWritableAccess(AetherModelStoreAccess access, string operation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+        if (access == AetherModelStoreAccess.ReadOnly)
+            throw new UnauthorizedAccessException(
+                $"Der ReadOnly-Modellstore verbietet die AETHER-Operation '{operation}'.");
+    }
 
     public static string GetRootPath(string localAppDataPath)
     {
@@ -118,30 +166,250 @@ public static class AetherLocalAiStoreContract
         return Path.Combine(Path.GetFullPath(localAppDataPath), "AETHER", "LocalAI");
     }
 
-    private static AcceptanceProfile? ReadAcceptanceProfile()
+    private static AetherLocalAiAcceptanceProfile? ReadAcceptanceProfile()
     {
         var profilePath = AcceptanceProfileLocation.Value;
         if (profilePath is null) return null;
+        return ReadAcceptanceProfileFile(profilePath,
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    }
+
+    internal static AetherLocalAiAcceptanceProfile ReadAcceptanceProfileFile(
+        string profilePath, string localAppDataPath)
+    {
+        EnsureNoReparsePoints(profilePath);
         using var stream = new FileStream(profilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length > 4096)
             throw new InvalidDataException("AETHER-Akzeptanzprofil überschreitet das Größenlimit.");
         var profile = JsonSerializer.Deserialize<AcceptanceProfile>(stream)
             ?? throw new InvalidDataException("AETHER-Akzeptanzprofil ist leer.");
-        var localAppData = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        var localAppData = Path.GetFullPath(localAppDataPath);
         var acceptanceRoot = Path.Combine(localAppData, "AETHER", "LocalAI.Acceptance");
-        var storeRoot = Path.GetFullPath(profile.StoreRoot);
-        var profileId = Path.GetFileName(storeRoot);
-        if (profile.Schema != 1 ||
-            !string.Equals(Path.GetDirectoryName(storeRoot), acceptanceRoot,
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
-            profileId.Length is < 8 or > 64 ||
-            !profileId.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_') ||
-            !Uri.TryCreate("http://" + profile.OllamaHost + "/", UriKind.Absolute, out var endpoint) ||
+        var host = profile.OllamaHost ??
+            throw new InvalidDataException("AETHER-Akzeptanzprofil enthält keinen Ollama-Host.");
+        if (!Uri.TryCreate("http://" + host + "/", UriKind.Absolute, out var endpoint) ||
             !IPAddress.TryParse(endpoint.Host, out var address) || !address.Equals(IPAddress.Loopback) ||
             endpoint.Port != AcceptanceTestPort || endpoint.AbsolutePath != "/" ||
             endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
-            throw new InvalidDataException("AETHER-Akzeptanzprofil muss einen isolierten lokalen Store und Loopback-Ollama festlegen.");
-        return new(profile.Schema, storeRoot, profile.OllamaHost);
+            throw new InvalidDataException("AETHER-Akzeptanzprofil muss Loopback-Ollama auf Port 11435 festlegen.");
+
+        if (profile.Schema == 1)
+        {
+            ValidateAcceptanceRoot(acceptanceRoot, requireExisting: false);
+            var runRoot = ValidateAcceptancePath(profile.StoreRoot, acceptanceRoot, "StoreRoot");
+            var runId = ValidateRunId(Path.GetFileName(runRoot));
+            return new(profile.Schema, runId, runRoot, Path.Combine(runRoot, "models"),
+                host, AetherModelStoreAccess.ReadWrite,
+                Path.Combine(runRoot, OwnershipFileName));
+        }
+
+        if (profile.Schema != 2)
+            throw new InvalidDataException("Das AETHER-Akzeptanzprofil verwendet ein nicht unterstütztes Schema.");
+        ValidateAcceptanceRoot(acceptanceRoot, requireExisting: true);
+        var schema2RunRoot = ValidateAcceptancePath(profile.RunRoot, acceptanceRoot, "RunRoot");
+        var schema2RunId = ValidateRunId(profile.RunId);
+        if (!string.Equals(Path.GetFileName(schema2RunRoot), schema2RunId,
+                PathComparison) ||
+            !string.Equals(profile.ModelStoreAccess,
+                nameof(AetherModelStoreAccess.ReadOnly), StringComparison.Ordinal))
+            throw new InvalidDataException("Ein externer Acceptance-Modellstore muss ausdrücklich als ReadOnly und mit passender Run-ID angegeben sein.");
+        const AetherModelStoreAccess access = AetherModelStoreAccess.ReadOnly;
+
+        var modelStorePath = ValidateLocalAbsolutePath(profile.ModelStorePath, "ModelStorePath");
+        var storeRoot = Path.GetDirectoryName(modelStorePath);
+        if (storeRoot is null ||
+            !PathEquals(Path.GetDirectoryName(storeRoot), acceptanceRoot) ||
+            !PathEquals(modelStorePath, Path.Combine(storeRoot, "models")) ||
+            PathEquals(storeRoot, schema2RunRoot) ||
+            !Directory.Exists(modelStorePath) || File.Exists(modelStorePath))
+            throw new InvalidDataException("Der externe Modellstore muss ein vorhandener Acceptance-Store unter einem separaten RunRoot sein.");
+        EnsureNoReparsePoints(modelStorePath);
+        if (!Directory.Exists(schema2RunRoot) && File.Exists(schema2RunRoot))
+            throw new InvalidDataException("RunRoot ist eine Datei statt eines Verzeichnisses.");
+        if (Directory.Exists(schema2RunRoot))
+            EnsureNoReparsePoints(schema2RunRoot);
+
+        var identity = ValidateStoreIdentity(profile, modelStorePath);
+        return new(profile.Schema, schema2RunId, schema2RunRoot, modelStorePath,
+            host, access, identity.OwnershipPath, identity.Identity,
+            profile.ExpectedStoreType, profile.ExpectedStoreCreatedAtUtc,
+            profile.ExpectedModelId, NormalizeDigest(profile.ExpectedModelDigest),
+            profile.ExpectedPackageBytes, profile.ExpectedLayerDigests?.ToImmutableArray() ?? [],
+            profile.StoreVerificationStatus, profile.LastVerifiedAtUtc);
+    }
+
+    private static StoreIdentity ValidateStoreIdentity(AcceptanceProfile profile, string modelStorePath)
+    {
+        if (!string.Equals(profile.ExpectedStoreType, "AetherAcceptance", StringComparison.Ordinal) ||
+            profile.ExpectedStoreCreatedAtUtc is null ||
+            string.IsNullOrWhiteSpace(profile.ExpectedModelId) ||
+            profile.ExpectedPackageBytes is null or <= 0 ||
+            !string.Equals(profile.StoreVerificationStatus, "Verified", StringComparison.Ordinal) ||
+            profile.LastVerifiedAtUtc is null ||
+            profile.LastVerifiedAtUtc > DateTimeOffset.UtcNow ||
+            profile.ExpectedLayerDigests is not { Length: > 0 } ||
+            profile.ExpectedLayerDigests.Any(digest => NormalizeDigest(digest) is null))
+            throw new InvalidDataException("Die Identität des externen Acceptance-Stores ist unvollständig oder nicht als verifiziert gekennzeichnet.");
+
+        var expectedDigest = NormalizeDigest(profile.ExpectedModelDigest);
+        var expectedIdentity = NormalizeStoreIdentity(profile.ExpectedStoreIdentity);
+        if (expectedDigest is null || expectedIdentity is null)
+            throw new InvalidDataException("Modell-Digest oder Store-Identität ist ungültig.");
+
+        var storeRoot = Path.GetDirectoryName(modelStorePath)!;
+        var ownershipPath = Path.Combine(storeRoot, OwnershipFileName);
+        EnsureNoReparsePoints(ownershipPath);
+        if (!File.Exists(ownershipPath))
+            throw new InvalidDataException("Die Acceptance-Store-Ownership fehlt oder überschreitet das Größenlimit.");
+        using var ownershipStream = new FileStream(ownershipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (ownershipStream.Length is <= 0 or > 65536)
+            throw new InvalidDataException("Die Acceptance-Store-Ownership fehlt oder überschreitet das Größenlimit.");
+        var ownershipBytes = new byte[checked((int)ownershipStream.Length)];
+        ownershipStream.ReadExactly(ownershipBytes);
+        if (!string.Equals(Convert.ToHexString(SHA256.HashData(ownershipBytes)).ToLowerInvariant(),
+                expectedIdentity, StringComparison.Ordinal))
+            throw new InvalidDataException("Die Acceptance-Store-Ownership stimmt nicht mit der gepinnten Store-Identität überein.");
+
+        using var owner = JsonDocument.Parse(ownershipBytes, new JsonDocumentOptions { MaxDepth = 8 });
+        var data = owner.RootElement;
+        var models = data.GetProperty("models").EnumerateArray().ToArray();
+        if (data.GetProperty("schema").GetInt32() != 1 ||
+            !PathEquals(data.GetProperty("modelStorePath").GetString(), modelStorePath) ||
+            models.Length != 1 ||
+            !string.Equals(models[0].GetProperty("modelId").GetString(),
+                profile.ExpectedModelId, StringComparison.Ordinal) ||
+            !string.Equals(NormalizeDigest(models[0].GetProperty("digest").GetString()),
+                expectedDigest, StringComparison.Ordinal) ||
+            !string.Equals(NormalizeDigest(profile.ExpectedModelDigest), expectedDigest,
+                StringComparison.Ordinal))
+            throw new InvalidDataException("Die Acceptance-Store-Ownership passt nicht zum gepinnten Modell und Digest.");
+
+        var createdAt = new DateTimeOffset(Directory.GetCreationTimeUtc(storeRoot), TimeSpan.Zero);
+        if (createdAt != profile.ExpectedStoreCreatedAtUtc.Value.ToUniversalTime())
+            throw new InvalidDataException("Der Creation-Zeitpunkt des Acceptance-Stores stimmt nicht mit der gepinnten Identität überein.");
+        var latestWrite = LatestStoreWriteUtc(modelStorePath);
+        var ownerWrite = File.GetLastWriteTimeUtc(ownershipPath);
+        if (ownerWrite > latestWrite) latestWrite = ownerWrite;
+        if (profile.LastVerifiedAtUtc!.Value.UtcDateTime < latestWrite)
+            throw new InvalidDataException("Der Acceptance-Store wurde nach der letzten vollständigen Verifikation verändert.");
+        return new(ownershipPath, expectedIdentity);
+    }
+
+    private static DateTime LatestStoreWriteUtc(string directory)
+    {
+        var latest = Directory.GetLastWriteTimeUtc(directory);
+        foreach (var path in Directory.EnumerateFileSystemEntries(directory))
+        {
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Der Acceptance-Modellstore enthält eine nicht freigegebene Umleitung.");
+            var isDirectory = (attributes & FileAttributes.Directory) != 0;
+            var writeTime = isDirectory
+                ? LatestStoreWriteUtc(path)
+                : File.GetLastWriteTimeUtc(path);
+            if (writeTime > latest) latest = writeTime;
+        }
+        return latest;
+    }
+
+    private static string ValidateAcceptancePath(string? path, string acceptanceRoot, string field)
+    {
+        var normalized = ValidateLocalAbsolutePath(path, field);
+        if (!PathEquals(Path.GetDirectoryName(normalized), acceptanceRoot))
+            throw new InvalidDataException($"{field} muss direkt unter dem lokalen AETHER-Acceptance-Bereich liegen.");
+        return normalized;
+    }
+
+    private static string ValidateLocalAbsolutePath(string? path, string field)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('%') ||
+            path.StartsWith(@"\\", StringComparison.Ordinal) ||
+            path.StartsWith("//", StringComparison.Ordinal) ||
+            !Path.IsPathFullyQualified(path))
+            throw new InvalidDataException($"{field} muss ein absoluter lokaler Pfad ohne Umgebungsvariablen sein.");
+        var normalized = Path.GetFullPath(path);
+        if (!PathEquals(path, normalized) ||
+            path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries).Any(segment => segment is "." or ".."))
+            throw new InvalidDataException($"{field} ist nicht normalisiert oder enthält Pfadtraversierung.");
+        var driveRoot = Path.GetPathRoot(normalized);
+        if (string.IsNullOrWhiteSpace(driveRoot) ||
+            driveRoot.StartsWith(@"\\", StringComparison.Ordinal) ||
+            new DriveInfo(driveRoot).DriveType == DriveType.Network)
+            throw new InvalidDataException($"{field} darf keinen Netzwerk- oder WebDAV-Pfad verwenden.");
+        return normalized;
+    }
+
+    private static string ValidateRunId(string? runId)
+    {
+        if (string.IsNullOrWhiteSpace(runId) || runId.Length is < 8 or > 96 ||
+            !runId.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_'))
+            throw new InvalidDataException("Run-ID ist ungültig.");
+        return runId;
+    }
+
+    private static void ValidateAcceptanceRoot(string acceptanceRoot, bool requireExisting)
+    {
+        if (File.Exists(acceptanceRoot) ||
+            requireExisting && !Directory.Exists(acceptanceRoot))
+            throw new InvalidDataException("Der lokale AETHER-Acceptance-Bereich fehlt oder ist keine Verzeichnisstruktur.");
+        if (Directory.Exists(acceptanceRoot))
+            EnsureNoReparsePoints(acceptanceRoot);
+    }
+
+    private static void EnsureNoReparsePoints(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        for (var current = fullPath; current is not null; current = Path.GetDirectoryName(current))
+        {
+            if ((Directory.Exists(current) || File.Exists(current)) &&
+                (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("AETHER-Acceptance-Pfade dürfen keine Junctions oder Symlinks enthalten.");
+        }
+    }
+
+    private static string? NormalizeDigest(string? digest)
+    {
+        if (digest is null) return null;
+        var normalized = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+            ? digest[7..] : digest;
+        return normalized.Length == 64 && normalized.All(Uri.IsHexDigit)
+            ? normalized.ToLowerInvariant() : null;
+    }
+
+    private static string? NormalizeStoreIdentity(string? identity) =>
+        identity?.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) == true
+            ? NormalizeDigest(identity[7..]) : NormalizeDigest(identity);
+
+    private static bool PathEquals(string? first, string? second)
+    {
+        if (string.IsNullOrWhiteSpace(first) || string.IsNullOrWhiteSpace(second)) return false;
+        return string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), PathComparison);
+    }
+
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private sealed record StoreIdentity(string OwnershipPath, string Identity);
+
+    private sealed record AcceptanceProfile
+    {
+        [JsonPropertyName("schema")] public int Schema { get; init; }
+        [JsonPropertyName("storeRoot")] public string? StoreRoot { get; init; }
+        [JsonPropertyName("runRoot")] public string? RunRoot { get; init; }
+        [JsonPropertyName("runId")] public string? RunId { get; init; }
+        [JsonPropertyName("modelStorePath")] public string? ModelStorePath { get; init; }
+        [JsonPropertyName("modelStoreAccess")] public string? ModelStoreAccess { get; init; }
+        [JsonPropertyName("expectedStoreIdentity")] public string? ExpectedStoreIdentity { get; init; }
+        [JsonPropertyName("expectedStoreType")] public string? ExpectedStoreType { get; init; }
+        [JsonPropertyName("expectedStoreCreatedAtUtc")] public DateTimeOffset? ExpectedStoreCreatedAtUtc { get; init; }
+        [JsonPropertyName("expectedModelId")] public string? ExpectedModelId { get; init; }
+        [JsonPropertyName("expectedModelDigest")] public string? ExpectedModelDigest { get; init; }
+        [JsonPropertyName("expectedPackageBytes")] public long? ExpectedPackageBytes { get; init; }
+        [JsonPropertyName("expectedLayerDigests")] public string[]? ExpectedLayerDigests { get; init; }
+        [JsonPropertyName("storeVerificationStatus")] public string? StoreVerificationStatus { get; init; }
+        [JsonPropertyName("lastVerifiedAtUtc")] public DateTimeOffset? LastVerifiedAtUtc { get; init; }
+        [JsonPropertyName("ollamaHost")] public string? OllamaHost { get; init; }
     }
 
     private static string? FindAcceptanceProfilePath()
@@ -160,7 +428,6 @@ public static class AetherLocalAiStoreContract
         return null;
     }
 
-    private sealed record AcceptanceProfile(int Schema, string StoreRoot, string OllamaHost);
 }
 
 public static class AetherAcceptanceStoreOwnershipRecovery
@@ -651,6 +918,8 @@ public sealed class AetherLocalAiStoreOwnershipRecoveryWorkflow(IAetherLocalAiSe
     {
         ArgumentNullException.ThrowIfNull(operations);
         ArgumentNullException.ThrowIfNull(model);
+        AetherLocalAiStoreContract.EnsureWritableAccess(
+            AetherLocalAiStoreContract.ModelStoreAccess, "setup-workflow");
         AetherProductModelCatalog.Validate(catalog);
         var catalogModel = catalog.Models.SingleOrDefault(entry => entry.ModelId == model.ModelId);
         if (catalogModel != model || model.ModelId != "nemotron-3-nano:4b" ||

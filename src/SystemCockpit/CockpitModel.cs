@@ -33,7 +33,17 @@ public sealed partial class CockpitModel : Observable
     ];
     public DashboardGraph SidebarUpload { get; } = new(DesktopUiText.Get("Metric.Upload"), "Mbit/s", "#24FFE3");
     private CockpitSettings _settings = new();
-    public CockpitSettings Settings { get => _settings; set => Set(ref _settings, value); }
+    public CockpitSettings Settings
+    {
+        get => _settings;
+        set
+        {
+            if (_settings == value) return;
+            Set(ref _settings, value);
+            OnPropertyChanged(nameof(SpeechStatus));
+            OnPropertyChanged(nameof(CanReadAnswer));
+        }
+    }
     private readonly SessionStatistics _statistics = new();
     public bool RecordStatistics { get; set; } = true;
     private string _sessionStatus = DesktopUiText.Get("Model.SessionInitial");
@@ -41,11 +51,187 @@ public sealed partial class CockpitModel : Observable
     private bool _canClean = true;
     private bool _motionEnabled = System.Windows.SystemParameters.ClientAreaAnimation;
     private string _accessStatus = "";
+    private string _guardianBarStatus = "Beobachtung wird vorbereitet";
+    private string _performanceBarStatus = "Normalmodus";
+    private AetherActivityState _activityState;
+    private AetherPresenceState _presenceState = AetherPresenceState.Deterministic;
+    private bool _speechPlaying;
+    private bool _speechBusy;
+    private bool _hasVisibleAnswer;
+    private double _speechAudioLevel;
+    private bool _speechMeterAvailable;
+    private string _speechMeterStatus = "Inaktiv";
+    private string _presenceModel = "Nicht bestätigt";
+    private string _presenceRuntime = "Gestoppt";
+    private bool _canStartNemotron;
+    private bool _canStopNemotron;
+    private string _presenceHardwareTier = "Noch nicht ermittelt";
+    private string _presenceSemanticStatus = "Semantikprüfung: nicht verfügbar";
+    private string _presenceAnswerSource = "Noch keine Antwort";
+    private string _systemHealthSummary = "System Health / lokale Überwachung wird vorbereitet.";
+    private string _systemHealthPresenceStatus = "ÜBERWACHUNG WIRD VORBEREITET";
     public string SessionStatus { get => _sessionStatus; set => Set(ref _sessionStatus, value); }
     public string CleanupStatus { get => _cleanupStatus; set => Set(ref _cleanupStatus, value); }
     public string AccessStatus { get => _accessStatus; set => Set(ref _accessStatus, value); }
+    public string GuardianBarStatus { get => _guardianBarStatus; set => Set(ref _guardianBarStatus, value); }
+    public string PerformanceBarStatus { get => _performanceBarStatus; set => Set(ref _performanceBarStatus, value); }
     public bool CanClean { get => _canClean; set => Set(ref _canClean, value); }
     public bool MotionEnabled { get => _motionEnabled; set => Set(ref _motionEnabled, value); }
+    public AetherActivityState ActivityState { get => _activityState; set => Set(ref _activityState, value); }
+    public AetherPresenceState PresenceState
+    {
+        get => _presenceState;
+        set { if (_presenceState == value) return; Set(ref _presenceState, value); OnPropertyChanged(nameof(PresenceStatus)); }
+    }
+    public bool SpeechPlaying
+    {
+        get => _speechPlaying;
+        set
+        {
+            if (_speechPlaying == value) return;
+            Set(ref _speechPlaying, value);
+            OnPropertyChanged(nameof(PresenceStatus));
+            OnPropertyChanged(nameof(SpeechStatus));
+            OnPropertyChanged(nameof(CanReadAnswer));
+            OnPropertyChanged(nameof(CanStopSpeech));
+        }
+    }
+    public bool SpeechBusy
+    {
+        get => _speechBusy;
+        internal set
+        {
+            if (_speechBusy == value) return;
+            Set(ref _speechBusy, value);
+            OnPropertyChanged(nameof(CanReadAnswer));
+            OnPropertyChanged(nameof(CanStopSpeech));
+        }
+    }
+    public bool HasVisibleAnswer
+    {
+        get => _hasVisibleAnswer;
+        internal set
+        {
+            if (_hasVisibleAnswer == value) return;
+            Set(ref _hasVisibleAnswer, value);
+            OnPropertyChanged(nameof(CanReadAnswer));
+        }
+    }
+    public bool CanReadAnswer => Settings.LocalGermanSpeechEnabled && HasVisibleAnswer && !SpeechBusy;
+    public bool CanStopSpeech => SpeechBusy;
+    public double SpeechAudioLevel { get => _speechAudioLevel; set => Set(ref _speechAudioLevel, Math.Clamp(value, 0, 1)); }
+    public bool SpeechMeterAvailable { get => _speechMeterAvailable; set => Set(ref _speechMeterAvailable, value); }
+    public string SpeechMeterStatus { get => _speechMeterStatus; set => Set(ref _speechMeterStatus, value); }
+    public string SpeechStatus => SpeechPlaying ? "Windows · lokale deutsche Stimme · Wiedergabe läuft" :
+        Settings.LocalGermanSpeechEnabled ? "Windows · lokale deutsche Stimme aktiviert" : "Deaktiviert";
+    public string PresenceModel { get => _presenceModel; set => Set(ref _presenceModel, value); }
+    public string PresenceRuntime { get => _presenceRuntime; set => Set(ref _presenceRuntime, value); }
+    public bool CanStartNemotron { get => _canStartNemotron; set => Set(ref _canStartNemotron, value); }
+    public bool CanStopNemotron { get => _canStopNemotron; set => Set(ref _canStopNemotron, value); }
+    public string PresenceHardwareTier { get => _presenceHardwareTier; set => Set(ref _presenceHardwareTier, value); }
+    public string PresenceSemanticStatus { get => _presenceSemanticStatus; set => Set(ref _presenceSemanticStatus, value); }
+    public string PresenceAnswerSource { get => _presenceAnswerSource; set => Set(ref _presenceAnswerSource, value); }
+    public string SystemHealthSummary
+    {
+        get => _systemHealthSummary;
+        private set => Set(ref _systemHealthSummary, value);
+    }
+    public string SystemHealthPresenceStatus
+    {
+        get => _systemHealthPresenceStatus;
+        private set => Set(ref _systemHealthPresenceStatus, value);
+    }
+    public string PresenceStatus => (SpeechPlaying ? AetherPresenceState.Speaking : PresenceState) switch
+    {
+        AetherPresenceState.Offline => "LOKALE KI OFFLINE",
+        AetherPresenceState.Deterministic => "SICHERE LOKALE ANALYSE",
+        AetherPresenceState.Loading => "MODELL WIRD GELADEN",
+        AetherPresenceState.Ready => "AETHER BEREIT",
+        AetherPresenceState.Analyzing => "ANALYSE",
+        AetherPresenceState.SemanticRendering => "ANTWORT WIRD FORMULIERT",
+        AetherPresenceState.NemotronLoading => "NEMOTRON WIRD GELADEN",
+        AetherPresenceState.NemotronReady => "NEMOTRON BEREIT",
+        AetherPresenceState.NemotronChecking => "SEMANTIK WIRD GEPRÜFT",
+        AetherPresenceState.SemanticAccepted => "SEMANTIK AKZEPTIERT",
+        AetherPresenceState.NemotronError => "MODELLFEHLER",
+        AetherPresenceState.Stopping => "NEMOTRON WIRD BEENDET",
+        AetherPresenceState.Speaking => "AETHER SPRICHT · SPRACHAUSGABE",
+        AetherPresenceState.Fallback => "SICHERE AETHER-ANTWORT",
+        AetherPresenceState.Warning => "HINWEIS",
+        AetherPresenceState.Error => "FEHLER",
+        _ => throw new ArgumentOutOfRangeException()
+    };
+
+    internal void ApplySystemHealth(AetherSystemHealthSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        string Label(string key, string display)
+        {
+            if (!snapshot.Observations.TryGetValue(key, out var item))
+                return display + ": unbekannt";
+            if (key == "connectivity.aria") return display + ": " + item.Cause;
+            if (item.Availability == AetherHealthAvailability.NotConfigured)
+                return display + ": NOT CONFIGURED – CONTRACT MISSING";
+            if (item.Availability is AetherHealthAvailability.Unknown or AetherHealthAvailability.Unavailable)
+                return display + ": unbekannt";
+            if (key == "connectivity.offline" &&
+                string.Equals(item.Value, "offline", StringComparison.OrdinalIgnoreCase))
+                return display + ": offline";
+            if (key == "aether.guardian" &&
+                item.Classification == AetherHealthClassification.Healthy)
+                return display + ": geschützt";
+            return display + ": " + item.Classification switch
+            {
+                AetherHealthClassification.Healthy => "gesund",
+                AetherHealthClassification.Information => "Hinweis",
+                AetherHealthClassification.Degraded => "beeinträchtigt",
+                AetherHealthClassification.ActionRecommended => "Aktion empfohlen",
+                AetherHealthClassification.Repairable => "reparierbar",
+                AetherHealthClassification.UserApprovalRequired => "Freigabe erforderlich",
+                AetherHealthClassification.RestartRequired => "Neustart erforderlich",
+                AetherHealthClassification.SecurityAttention => "Aufmerksamkeit erforderlich",
+                AetherHealthClassification.Critical => "kritisch",
+                _ => "unbekannt"
+            };
+        }
+
+        SystemHealthSummary = string.Join(Environment.NewLine,
+        [
+            Label("system.cpu", "SYSTEM HEALTH"),
+            Label("aether.guardian", "GUARDIAN"),
+            Label("windows.updates", "UPDATES"),
+            Label("connectivity.offline", "NETWORK"),
+            Label("aether.core", "AETHER"),
+            Label("connectivity.aria", "ARIA"),
+            Label("connectivity.server", "AETHER SERVER")
+        ]);
+        if (snapshot.Classification == AetherHealthClassification.Critical)
+            SystemHealthPresenceStatus = "KRITISCH";
+        else if (snapshot.Observations.TryGetValue("windows.restart", out var restart) &&
+            restart.Classification == AetherHealthClassification.RestartRequired)
+            SystemHealthPresenceStatus = "NEUSTART ERFORDERLICH";
+        else if (snapshot.Observations.TryGetValue("security.threats", out var threats) &&
+            threats.Classification == AetherHealthClassification.SecurityAttention)
+            SystemHealthPresenceStatus = "BEDROHUNG ERKANNT";
+        else if (snapshot.Observations.Values.Any(item =>
+            item.Domain == AetherHealthDomain.Security &&
+            item.Classification == AetherHealthClassification.SecurityAttention))
+            SystemHealthPresenceStatus = "SICHERHEITSAUFMERKSAMKEIT";
+        else if (snapshot.Classification == AetherHealthClassification.UserApprovalRequired)
+            SystemHealthPresenceStatus = "FREIGABE ERFORDERLICH";
+        else if (snapshot.Classification == AetherHealthClassification.Repairable)
+            SystemHealthPresenceStatus = "REPARATUR EMPFOHLEN";
+        else if (snapshot.Classification == AetherHealthClassification.ActionRecommended)
+            SystemHealthPresenceStatus = "AKTION EMPFOHLEN";
+        else if (snapshot.Classification == AetherHealthClassification.Degraded)
+            SystemHealthPresenceStatus = "SYSTEM BEEINTRÄCHTIGT";
+        else if (snapshot.Classification == AetherHealthClassification.Healthy)
+            SystemHealthPresenceStatus = "SYSTEM STABIL · ÜBERWACHUNG AKTIV";
+        else if (snapshot.LastSuccessfulHealthCycle is not null)
+            SystemHealthPresenceStatus = "ÜBERWACHUNG AKTIV";
+        else
+            SystemHealthPresenceStatus = "ÜBERWACHUNG WIRD VORBEREITET";
+    }
     private bool _isDaytime;
     public bool IsDaytime { get => _isDaytime; internal set { if (_isDaytime == value) return; Set(ref _isDaytime, value); OnPropertyChanged(nameof(DisplayStatus)); } }
     public string DisplayStatus => DesktopUiText.Get(SkinCatalog.IsModern ? "Model.WindowsModern" : IsDaytime ? "Model.Day" : "Model.Night");

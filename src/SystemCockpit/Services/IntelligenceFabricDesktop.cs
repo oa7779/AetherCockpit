@@ -346,6 +346,50 @@ public sealed class IntelligenceFabricDesktop(Guid local, string markerRoot, Fun
             Trace.TraceWarning("AETHER Intelligence CPU/GPU-Identität: CIM-Abfrage fehlgeschlagen ({0}, HRESULT 0x{1:X8}).",
                 ex.GetType().Name, ex.HResult);
         }
+        var currentStatusTime = DateTimeOffset.UtcNow;
+        try
+        {
+            var activeAdapters = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                .Count(item => item.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up);
+            result["activeNetworkAdapters"] = new(activeAdapters.ToString(CultureInfo.InvariantCulture),
+                new(".NET NetworkInterface; aktive Adapter, keine Interneterreichbarkeit behauptet",
+                    SourceType.Direct, currentStatusTime, DataConfidence.ProviderReported,
+                    DataAvailability.Available, classification: DataClassification.Sensitive));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or
+            System.Net.NetworkInformation.NetworkInformationException)
+        {
+            result["activeNetworkAdapters"] = new(null,
+                new("AETHER Netzwerkadapterstatus", SourceType.Direct, currentStatusTime,
+                    DataConfidence.Unknown, DataAvailability.ProviderError,
+                    classification: DataClassification.Sensitive, error: ex.GetType().Name));
+        }
+        try
+        {
+            var cases = await GuardianCaseStore.Default().ReadCasesAsync(token).ConfigureAwait(false);
+            var openCases = cases.Count(item => item.State is GuardianCaseState.Active or
+                GuardianCaseState.ApprovalRequired or GuardianCaseState.RestartPending);
+            var recentActions = cases.SelectMany(item => item.Actions)
+                .Count(action => action.StartedAt >= currentStatusTime.AddHours(-24));
+            result["guardianOpenCases"] = new(openCases.ToString(CultureInfo.InvariantCulture),
+                new("Lokaler Guardian-Fallbestand; nur Anzahl, keine Falldetails",
+                    SourceType.Direct, currentStatusTime, DataConfidence.ProviderReported,
+                    DataAvailability.Available, classification: DataClassification.Sensitive));
+            result["guardianRecentActions"] = new(recentActions.ToString(CultureInfo.InvariantCulture),
+                new("Lokaler Guardian-Aktionsverlauf; Aktionen der letzten 24 Stunden, nur Anzahl",
+                    SourceType.Direct, currentStatusTime, DataConfidence.ProviderReported,
+                    DataAvailability.Available, classification: DataClassification.Sensitive));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or
+            OperationCanceledException && !token.IsCancellationRequested)
+        {
+            var unavailable = new PlatformFact(null,
+                new("Lokaler Guardian-Fallbestand", SourceType.Direct, currentStatusTime,
+                    DataConfidence.Unknown, DataAvailability.ProviderError,
+                    classification: DataClassification.Sensitive, error: ex.GetType().Name));
+            result["guardianOpenCases"] = unavailable;
+            result["guardianRecentActions"] = unavailable;
+        }
         if (current?.CpuPercent is { } cpu && double.IsFinite(cpu) && cpu is >= 0 and <= 100)
             result["cpuPercent"] = new(cpu.ToString("F2", CultureInfo.InvariantCulture),
                 new("Bestehender AETHER-Livesampler; Einzelprobe", SourceType.Direct, current.Timestamp, DataConfidence.ProviderReported,
@@ -362,16 +406,34 @@ public sealed class IntelligenceFabricDesktop(Guid local, string markerRoot, Fun
         }
         try
         {
+            const int queryLimit = AetherToolBroker.WindowsEventQueryLimit;
+            var windowEnd = DateTimeOffset.UtcNow;
+            var windowStart = windowEnd.AddHours(-24);
+            var startText = windowStart.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+            var endText = windowEnd.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
             var query = new EventLogQuery("System", PathType.LogName,
-                "*[System[(Level=1 or Level=2) and TimeCreated[timediff(@SystemTime)>=0 and timediff(@SystemTime)<=86400000]]]") { ReverseDirection = true };
-            using var reader = new EventLogReader(query); var count = 0;
+                $"*[System[(Level=1 or Level=2) and TimeCreated[@SystemTime >= '{startText}' and @SystemTime <= '{endText}']]]")
+            { ReverseDirection = true };
+            using var reader = new EventLogReader(query);
+            using var queryTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            queryTimeout.CancelAfter(TimeSpan.FromMilliseconds(500));
+            using var cancelRead = queryTimeout.Token.Register(reader.CancelReading);
+            var count = 0;
+            var truncated = false;
             var groups = new Dictionary<(string Provider, int Id, byte? Level), (int Count, DateTimeOffset? First, DateTimeOffset? Last)>();
-            while (count < 128)
+            while (true)
             {
                 token.ThrowIfCancellationRequested();
-                using var record = reader.ReadEvent(TimeSpan.FromMilliseconds(500));
+                queryTimeout.Token.ThrowIfCancellationRequested();
+                using var record = reader.ReadEvent();
+                queryTimeout.Token.ThrowIfCancellationRequested();
                 if (record is null) break;
                 count++;
+                if (count > queryLimit)
+                {
+                    truncated = true;
+                    break;
+                }
                 var provider = record.ProviderName ?? record.ProviderId?.ToString("D");
                 if (!string.IsNullOrEmpty(provider))
                 {
@@ -383,17 +445,42 @@ public sealed class IntelligenceFabricDesktop(Guid local, string markerRoot, Fun
                         time is null ? group.Last : group.Last is null || time > group.Last ? time : group.Last);
                 }
             }
+            var sortedGroups = groups.OrderByDescending(g => g.Value.Count)
+                .ThenBy(g => g.Key.Provider, StringComparer.Ordinal).ThenBy(g => g.Key.Id).ToArray();
+            var mostFrequent = sortedGroups.FirstOrDefault();
+            var maximumRepetition = mostFrequent.Value.Count > 0 ? mostFrequent.Value.Count : (int?)null;
+            var eventGroups = sortedGroups
+                .Where(group => group.Value.First is { } first && group.Value.Last is { } last &&
+                    group.Key.Level is 1 or 2 && group.Key.Provider.Length <= 160)
+                .Take(3)
+                .Select(group => new FabricEventGroup("System", group.Key.Provider, group.Key.Id,
+                    group.Key.Level, IntelligenceWindowsEvents.Category(group.Key.Provider, group.Key.Id,
+                        group.Key.Level!.Value), group.Value.First!.Value, group.Value.Last!.Value,
+                    group.Value.Count))
+                .ToImmutableArray();
+            var guardianCasePresent = result.TryGetValue("guardianOpenCases", out var guardianFact) &&
+                int.TryParse(guardianFact.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var openCases)
+                    ? openCases > 0
+                    : (bool?)null;
+            var severityLevels = groups.Keys.Where(key => key.Level is 1 or 2)
+                .Select(key => key.Level!.Value).ToArray();
+            var observation = new FabricWindowsEventObservation(
+                truncated ? "truncated" : "complete", windowStart, windowEnd, queryLimit, count,
+                truncated, maximumRepetition,
+                severityLevels.Length == 0 ? null : severityLevels.Min(),
+                eventGroups, false, guardianCasePresent, count == 0 ? "normal" : "beobachten");
+            var metadata = new SourceMetadata(
+                "Windows-Systemprotokoll; System-Kanal, Level 1/2, letzte 24 Stunden; höchstens 128 Einträge plus Überlaufsentinel; Rohtexte ausgeschlossen",
+                SourceType.Direct, windowEnd, DataConfidence.ProviderReported, DataAvailability.Available,
+                classification: DataClassification.Sensitive);
             result["systemErrors24h"] = new(count.ToString(CultureInfo.InvariantCulture),
-                new("Windows-Systemprotokoll; letzte 24 Stunden, höchstens 128 kritische/Fehler-Einträge; keine Rohtexte",
-                    SourceType.Direct, DateTimeOffset.UtcNow, DataConfidence.ProviderReported, DataAvailability.Available,
-                    classification: DataClassification.Sensitive));
-            var mostFrequent = groups.OrderByDescending(g => g.Value.Count).ThenBy(g => g.Key.Provider, StringComparer.Ordinal)
-                .ThenBy(g => g.Key.Id).FirstOrDefault();
-            result["maximumEventRepetitions24h"] = new(mostFrequent.Value.Count.ToString(CultureInfo.InvariantCulture),
-                result["systemErrors24h"].Metadata);
+                metadata);
+            result["maximumEventRepetitions24h"] = new((maximumRepetition ?? 0).ToString(CultureInfo.InvariantCulture),
+                metadata);
+            result["windowsEventObservation"] = new(
+                JsonSerializer.Serialize(observation, FabricJson.Options), metadata);
             var groupIndex = 0;
-            foreach (var group in groups.OrderByDescending(g => g.Value.Count)
-                         .ThenBy(g => g.Key.Provider, StringComparer.Ordinal).ThenBy(g => g.Key.Id))
+            foreach (var group in sortedGroups)
             {
                 if (groupIndex == 3) break;
                 if (group.Value.First is not { } firstSeen || group.Value.Last is not { } lastSeen ||
@@ -413,27 +500,40 @@ public sealed class IntelligenceFabricDesktop(Guid local, string markerRoot, Fun
             }
             if (mostFrequent.Value.Count > 0)
             {
-                var metadata = result["systemErrors24h"].Metadata;
-                result["eventLog"] = new("System", metadata);
-                result["eventProvider"] = new(mostFrequent.Key.Provider, metadata);
-                result["eventId"] = new(mostFrequent.Key.Id.ToString(CultureInfo.InvariantCulture), metadata);
-                result["eventCount"] = new(mostFrequent.Value.Count.ToString(CultureInfo.InvariantCulture), metadata);
+                var groupMetadata = result["systemErrors24h"].Metadata;
+                result["eventLog"] = new("System", groupMetadata);
+                result["eventProvider"] = new(mostFrequent.Key.Provider, groupMetadata);
+                result["eventId"] = new(mostFrequent.Key.Id.ToString(CultureInfo.InvariantCulture), groupMetadata);
+                result["eventCount"] = new(mostFrequent.Value.Count.ToString(CultureInfo.InvariantCulture), groupMetadata);
                 if (mostFrequent.Key.Level is { } level)
                 {
-                    result["eventLevel"] = new(level.ToString(CultureInfo.InvariantCulture), metadata);
-                    result["eventCategory"] = new(IntelligenceWindowsEvents.Category(mostFrequent.Key.Provider, mostFrequent.Key.Id, level), metadata);
+                    result["eventLevel"] = new(level.ToString(CultureInfo.InvariantCulture), groupMetadata);
+                    result["eventCategory"] = new(IntelligenceWindowsEvents.Category(mostFrequent.Key.Provider, mostFrequent.Key.Id, level), groupMetadata);
                 }
-                if (mostFrequent.Value.First is { } first) result["eventFirstSeen"] = new(first.ToString("O"), metadata);
-                if (mostFrequent.Value.Last is { } last) result["eventLastSeen"] = new(last.ToString("O"), metadata);
+                if (mostFrequent.Value.First is { } first) result["eventFirstSeen"] = new(first.ToString("O"), groupMetadata);
+                if (mostFrequent.Value.Last is { } last) result["eventLastSeen"] = new(last.ToString("O"), groupMetadata);
             }
         }
-        catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException ||
+            ex is OperationCanceledException && !token.IsCancellationRequested)
         {
             Trace.TraceError("AETHER Intelligence-Ereignisaggregation: {0}", ex);
-            result["systemErrors24h"] = new(null, new("Windows-Systemprotokoll", SourceType.Direct,
-                DateTimeOffset.UtcNow, DataConfidence.Unknown, ex is UnauthorizedAccessException ? DataAvailability.AccessDenied : DataAvailability.ProviderError,
-                classification: DataClassification.Sensitive, error: "Ereignisaggregation nicht verfügbar: " + ex.GetType().Name));
-            result["maximumEventRepetitions24h"] = result["systemErrors24h"];
+            var observedAt = DateTimeOffset.UtcNow;
+            var failureMetadata = new SourceMetadata("Windows-Systemprotokoll", SourceType.Direct,
+                observedAt, DataConfidence.Unknown,
+                ex is UnauthorizedAccessException ? DataAvailability.AccessDenied : DataAvailability.ProviderError,
+                classification: DataClassification.Sensitive, error: "Ereignisaggregation nicht verfügbar: " + ex.GetType().Name);
+            result["systemErrors24h"] = new(null, failureMetadata);
+            result["maximumEventRepetitions24h"] = new(null, failureMetadata);
+            var unavailable = new FabricWindowsEventObservation("unavailable", observedAt.AddHours(-24),
+                observedAt, AetherToolBroker.WindowsEventQueryLimit, null, false, null, null, [],
+                false, null, "unentscheidbar");
+            var observationMetadata = new SourceMetadata(
+                "Windows-Systemprotokoll; Abfrageverfügbarkeit, letzte 24 Stunden",
+                SourceType.Direct, observedAt, DataConfidence.ProviderReported, DataAvailability.Available,
+                classification: DataClassification.Sensitive);
+            result["windowsEventObservation"] = new(
+                JsonSerializer.Serialize(unavailable, FabricJson.Options), observationMetadata);
         }
         return new(target.Id, false, probe.State == ConnectionState.Available ? DataAvailability.Available : DataAvailability.Unavailable, result.ToImmutable());
     }
@@ -470,7 +570,8 @@ public static class IntelligenceHardwareProbe
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var error = process.StandardError.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            var text = await output.ConfigureAwait(false); var diagnostic = await error.ConfigureAwait(false);
+            var text = await output.ConfigureAwait(false);
+            var diagnostic = await error.ConfigureAwait(false);
             if (process.ExitCode != 0) throw new IOException("NVIDIA-SMI-Abfrage fehlgeschlagen: " + diagnostic);
             var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length != 1) throw new InvalidDataException("Mehrere GPUs benötigen eine ausdrückliche Gerätezuordnung.");
@@ -481,6 +582,14 @@ public static class IntelligenceHardwareProbe
                 AvailableVramBytes = checked((long)(Number(2) * 1048576)), GpuPercent = Number(3), TemperatureC = Number(4),
                 VramMeasuredAt = DateTimeOffset.UtcNow };
         }
-        finally { if (!process.HasExited) process.Kill(); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("NVIDIA-SMI-Abfrage hat das Zeitlimit von 5 Sekunden erreicht.");
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
     }
 }

@@ -56,8 +56,8 @@ internal sealed class ManagementService(string root, IManagerStore devices, IHtt
         await RequireApprovedAsync(deviceId, token);
         return await ChangeAsync(state =>
         {
-            if (policy.AllowAutoRepair && !policy.AllowChanges)
-                throw new ArgumentException("Automatic repair requires permission to change the device.");
+            if (policy.AllowAutoRepair)
+                throw new ArgumentException("Remote automatic repair is disabled; local user approval is required.");
             var status = Status(state, deviceId) with { Policy = policy };
             PutStatus(state, status);
             Audit(state, deviceId, null, $"Policy: changes={policy.AllowChanges}, autoRepair={policy.AllowAutoRepair}");
@@ -69,32 +69,20 @@ internal sealed class ManagementService(string root, IManagerStore devices, IHtt
     {
         await RequireApprovedAsync(deviceId, token);
         var action = ManagedActionCatalog.Get(request.ActionId);
+        if (action.ChangesSystem)
+        {
+            await ChangeAsync(state =>
+            {
+                Audit(state, deviceId, null,
+                    $"Rejected remote system-changing action {action.Id}: local user approval required");
+                return true;
+            }, token);
+            throw new InvalidOperationException(
+                "System-changing actions require local user approval and cannot be scheduled by the managed server.");
+        }
         return await ChangeAsync(state =>
         {
-            var status = Status(state, deviceId);
-            if (action.ChangesSystem && (!request.ConfirmChanges || !status.Policy.AllowChanges ||
-                    !status.LocalChangesAllowed))
-                throw new InvalidOperationException("Changes require administrator confirmation, server policy and local device consent.");
-            if (action.Id == "windows-update-install")
-            {
-                var selection = request.Update ?? throw new ArgumentException("An exact update selection is required.");
-                if (!selection.AcceptEula || selection.UpdateId == Guid.Empty || selection.Revision < 0 ||
-                    selection.EulaHash is null || selection.EulaHash.Length != 64)
-                    throw new ArgumentException("Invalid update identity or EULA acceptance.");
-                var source = state.Jobs.SingleOrDefault(item => item.Job.Id == request.SourceJobId &&
-                    item.Job.DeviceId == deviceId)?.Job;
-                if (source is null || source.ActionId != "windows-update-search" || source.State != "completed" ||
-                    source.Truncated || source.FinishedAt < DateTimeOffset.UtcNow.AddHours(-1) || source.Output is null)
-                    throw new InvalidOperationException("Updates require a complete successful search from the same device in the last hour.");
-                using var offers = JsonDocument.Parse(source.Output);
-                var matches = offers.RootElement.GetProperty("updates").EnumerateArray().Where(offer =>
-                    offer.GetProperty("updateId").GetGuid() == selection.UpdateId &&
-                    offer.GetProperty("revision").GetInt32() == selection.Revision &&
-                    offer.GetProperty("eulaHash").GetString() == selection.EulaHash).ToArray();
-                if (matches.Length != 1)
-                    throw new InvalidOperationException("The selected identity and EULA do not match the reviewed update search.");
-            }
-            else if (request.Update is not null || request.SourceJobId is not null)
+            if (request.Update is not null || request.SourceJobId is not null)
                 throw new ArgumentException("Update parameters are not allowed for this action.");
             return Queue(state, deviceId, action.Id, false, request.Update);
         }, token);
@@ -103,18 +91,14 @@ internal sealed class ManagementService(string root, IManagerStore devices, IHtt
     public async Task<ManagedJob?> CreateAutoRepairAsync(Guid deviceId, AutoRepairRequest request, CancellationToken token)
     {
         await RequireApprovedAsync(deviceId, token);
-        return await ChangeAsync<ManagedJob?>(state =>
+        await ChangeAsync(state =>
         {
-            var status = Status(state, deviceId);
-            if (!status.Policy.AllowAutoRepair || !status.Policy.AllowChanges ||
-                !status.LocalAutoRepairAllowed || !status.LocalChangesAllowed ||
-                !request.DefaultResolverFailed || !request.ConfiguredResolverSucceeded)
-                throw new InvalidOperationException("Automatic DNS repair requires both opt-ins and a confirmed resolver discrepancy.");
-            if (state.Jobs.Any(item => item.Job.DeviceId == deviceId && item.Job.Automatic &&
-                    item.Job.CreatedAt > DateTimeOffset.UtcNow.AddDays(-1)))
-                return null;
-            return Queue(state, deviceId, "dns-cache-clear", true);
+            Audit(state, deviceId, null,
+                "Rejected server-initiated automatic repair: local user approval required");
+            return true;
         }, token);
+        throw new InvalidOperationException(
+            "Automatic repairs require local user approval and cannot be initiated by the managed server.");
     }
 
     public Task<ManagedJob[]> GetJobsAsync(Guid? deviceId, CancellationToken token) =>
@@ -135,6 +119,13 @@ internal sealed class ManagementService(string root, IManagerStore devices, IHtt
             foreach (var entry in state.Jobs.Where(item => item.Job.DeviceId == deviceId && item.Job.State == "queued").ToArray())
             {
                 var action = ManagedActionCatalog.Get(entry.Job.ActionId);
+                if (action.ChangesSystem || entry.Job.Automatic)
+                {
+                    Replace(state, entry, entry with { Job = entry.Job with { State = "cancelled", FinishedAt = DateTimeOffset.UtcNow } });
+                    Audit(state, deviceId, entry.Job.Id,
+                        "Remote action cancelled: system changes require local user approval");
+                    continue;
+                }
                 if (entry.Job.CreatedAt < DateTimeOffset.UtcNow.AddHours(-24))
                 {
                     Replace(state, entry, entry with { Job = entry.Job with { State = "expired", FinishedAt = DateTimeOffset.UtcNow } });

@@ -25,7 +25,8 @@ internal sealed class ActionConfirmationWindow : Window
         root.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         Content = root;
-        root.Children.Add(new TextBlock { Text = DesktopText.Get("Action.Preview"), Foreground = emphasis, FontSize = 21 });
+        root.Children.Add(new TextBlock { Text = DesktopText.Get("Action.Preview"), Foreground = emphasis,
+            Style = (Style)FindResource("AetherPageTitle") });
         Preview = new TextBox { Text = warning, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Style = (Style)FindResource("NeonTextBox"), Margin = new Thickness(0, 12, 0, 12) };
         Grid.SetRow(Preview, 1); root.Children.Add(Preview);
@@ -35,9 +36,10 @@ internal sealed class ActionConfirmationWindow : Window
         footer.Children.Add(Consent);
         var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         footer.Children.Add(buttons);
-        Confirm = new Button { Content = DesktopText.Get("Action.Confirm"), IsEnabled = false, Style = (Style)FindResource("NeonButton") };
+        Confirm = new Button { Content = DesktopText.Get("Action.Confirm"), IsEnabled = false,
+            Style = (Style)FindResource("AetherPrimaryButton") };
         var cancel = new Button { Content = DesktopText.Get("Action.Cancel"), IsDefault = true, IsCancel = true,
-            Style = (Style)FindResource("NeonButton"), Margin = new Thickness(12, 0, 0, 0) };
+            Style = (Style)FindResource("AetherSecondaryButton"), Margin = new Thickness(12, 0, 0, 0) };
         buttons.Children.Add(Confirm); buttons.Children.Add(cancel);
         Consent.Checked += (_, _) => Confirm.IsEnabled = true;
         Consent.Unchecked += (_, _) => Confirm.IsEnabled = false;

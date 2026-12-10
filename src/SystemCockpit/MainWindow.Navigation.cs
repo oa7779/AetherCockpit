@@ -20,16 +20,19 @@ public partial class MainWindow
         [
             ("Navigation.Overview", [("Navigation.Cockpit", "Cockpit", false), ("Navigation.Processes", "Taskmanager", false),
                 ("Systemanalyse", "SystemIntelligence", false), ("AETHER Intelligence", "IntelligenceFabric", false), ("AETHER Guardian", "Guardian", false)]),
-            ("Navigation.Hardware", [("Hardwareübersicht", "HardwareIntelligence", false),
+            ("Navigation.Hardware", [("Virtuelle Computer", "VirtualMachines", false),
+                ("Hardwareübersicht", "HardwareIntelligence", false),
                 ("Navigation.Board", "Mainboard", false), ("Navigation.Sensors", "Sensoren", false),
                 ("Navigation.Drives", "Laufwerke", false), ("Navigation.Smart", "SMART", true)]),
             ("Navigation.Diagnostics", [("Navigation.WindowsDiagnostics", "Diagnose", false), ("Navigation.Protection", "Sicherheit", false),
                 ("Navigation.Events", "Ereignisse", false), ("Navigation.NetworkTests", "Netzwerk", true),
                 ("Navigation.Measurements", "Messauswertung", false), ("Navigation.LogsGaming", "Logs / Gaming", true)]),
-            ("Navigation.Maintenance", [("Navigation.Cleaner", "Cleaner", false), ("Navigation.Plans", "Operations", false),
+            ("Navigation.Maintenance", [("Rechnerproblem untersuchen", "WindowsProblemAssistant", false),
+                ("Navigation.Cleaner", "Cleaner", false), ("Navigation.Plans", "Operations", false),
                 ("Navigation.WindowsTools", "Wartung", true), ("Navigation.Packages", "Pakete", true)]),
             ("Navigation.Administration", [("Navigation.SystemAdministration", "Superadmin", false), ("Navigation.Startup", "Autostart", true),
-                ("Navigation.Jobs", "Auftraege", true), ("Navigation.Traces", "Spuren", true), ("Navigation.Keys", "Schluessel", true)]),
+                ("Zentralverwaltung", "CentralAdministration", false), ("Navigation.Jobs", "Auftraege", true),
+                ("Navigation.Traces", "Spuren", true), ("Navigation.Keys", "Schluessel", true)]),
             ("Navigation.Help", [("Navigation.HelpSearch", "Hilfe", false), ("Navigation.Parameters", "Einstellungen", true)])
         ];
         foreach (var (group, items) in groups)

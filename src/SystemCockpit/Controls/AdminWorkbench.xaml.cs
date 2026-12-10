@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Threading;
 using System.Text.Json;
 using SystemCockpit.Services;
 
@@ -219,7 +220,8 @@ public partial class AdminWorkbench : UserControl
     {
         Write("[BEFEHL]\n" + script + "\n");
         var result = await AdminShell.RunAsync(script, TimeSpan.FromMinutes(90), token,
-            new InlineProgress(chunk => Dispatcher.Invoke(() => Write(chunk))));
+            new InlineProgress(chunk =>
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Write(chunk)))));
         if (result.ExitCode != 0) throw new InvalidOperationException($"Exitcode {result.ExitCode}. Teiländerungen möglich; Ausgaben beachten.");
     }
     private sealed class InlineProgress(Action<string> report) : IProgress<string> { public void Report(string value) => report(value); }

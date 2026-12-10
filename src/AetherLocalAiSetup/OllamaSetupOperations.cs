@@ -127,6 +127,8 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
     public Task<AetherModelVerification> RecoverAcceptanceStoreOwnershipAsync(
         AetherProductModel model, bool licenseAccepted, CancellationToken token)
     {
+        AetherLocalAiStoreContract.EnsureWritableAccess(
+            AetherLocalAiStoreContract.ModelStoreAccess, "ownership-recovery");
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var acceptanceProfilePath = AetherLocalAiStoreContract.AcceptanceProfilePath ??
             throw new InvalidOperationException("Ein AETHER-Acceptance-Profil für den kontrollierten Ownership-Recovery fehlt.");
@@ -144,6 +146,9 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
     public async Task InstallOfficialRuntimeAsync(
         IProgress<AetherLocalAiSetupProgress>? progress, CancellationToken token)
     {
+        AetherLocalAiStoreContract.EnsureWritableAccess(
+            AetherLocalAiStoreContract.ModelStoreAccess, "runtime-installation");
+        var installedByAether = AetherOllamaExecutable.Find() is null;
         var tempPath = Path.Combine(Path.GetTempPath(), $"AetherOllamaSetup-{Guid.NewGuid():N}.exe");
         try
         {
@@ -194,6 +199,19 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
             }
             if (installer.ExitCode != 0)
                 throw new InvalidOperationException($"Der Ollama-Installer wurde mit Exitcode {installer.ExitCode} beendet.");
+            if (installedByAether)
+            {
+                var installedExecutable = AetherOllamaExecutable.Find() ??
+                    throw new InvalidDataException("Der Ollama-Installer meldete Erfolg, aber keine Programmdatei ist auffindbar.");
+                var installedSignature = await AetherOllamaExecutable.ReadSignatureAsync(installedExecutable, token)
+                    .ConfigureAwait(false);
+                if (!installedSignature.Valid)
+                    throw new InvalidDataException("Die installierte Ollama-Programmdatei besitzt keine gültige Herstelleridentität.");
+                WriteJsonAtomically(Path.Combine(AetherLocalAiStoreContract.RootPath,
+                    "aether-ollama-install.json"),
+                    new OllamaInstallationOwnership(1, installedExecutable,
+                        DateTimeOffset.UtcNow));
+            }
         }
         finally
         {
@@ -204,6 +222,8 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
 
     public Task ConfigureManagedStoreAsync(CancellationToken token)
     {
+        AetherLocalAiStoreContract.EnsureWritableAccess(
+            AetherLocalAiStoreContract.ModelStoreAccess, "store-configuration");
         token.ThrowIfCancellationRequested();
         SelectManagedEndpoint();
         var root = AetherLocalAiStoreContract.RootPath;
@@ -231,6 +251,8 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
 
     public async Task StartManagedServerAsync(CancellationToken token)
     {
+        AetherLocalAiStoreContract.EnsureWritableAccess(
+            AetherLocalAiStoreContract.ModelStoreAccess, "managed-runtime-start");
         token.ThrowIfCancellationRequested();
         SelectManagedEndpoint();
         if (_managedServer is { HasExited: false })
@@ -315,6 +337,8 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
     public async Task PullModelAsync(AetherProductModel model,
         IProgress<AetherLocalAiSetupProgress>? progress, CancellationToken token)
     {
+        AetherLocalAiStoreContract.EnsureWritableAccess(
+            AetherLocalAiStoreContract.ModelStoreAccess, "model-pull");
         EnsureApprovedModel(model);
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_apiBase, "api/pull"))
         {
@@ -430,6 +454,8 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
 
     public Task PersistQualifiedCatalogAsync(AetherProductModel model, CancellationToken token)
     {
+        AetherLocalAiStoreContract.EnsureWritableAccess(
+            AetherLocalAiStoreContract.ModelStoreAccess, "catalog-persistence");
         token.ThrowIfCancellationRequested();
         EnsureApprovedModel(model);
         AetherProductModelCatalog.Validate(AetherProductModelCatalog.Current);
@@ -684,7 +710,7 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
 
     private static StoreOwnership? ReadOwnership()
     {
-        var path = Path.Combine(AetherLocalAiStoreContract.RootPath, AetherLocalAiStoreContract.OwnershipFileName);
+        var path = AetherLocalAiStoreContract.StoreOwnershipPath;
         if (!File.Exists(path)) return null;
         EnsureNoReparsePoints(path);
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -748,4 +774,9 @@ internal sealed class OllamaSetupOperations : IAetherLocalAiSetupOperations
     private sealed record OwnedModel(
         [property: JsonPropertyName("modelId")] string ModelId,
         [property: JsonPropertyName("digest")] string Digest);
+
+    private sealed record OllamaInstallationOwnership(
+        [property: JsonPropertyName("schema")] int Schema,
+        [property: JsonPropertyName("executablePath")] string ExecutablePath,
+        [property: JsonPropertyName("installedAt")] DateTimeOffset InstalledAt);
 }

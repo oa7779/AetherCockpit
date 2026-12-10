@@ -20,6 +20,15 @@ public sealed class FabricRunDiagnostics
     public string? Stage { get; set; }
     public bool? Elevated { get; set; }
     public bool? AcceptanceMode { get; set; }
+    public string? UserRequestHash { get; set; }
+    public string? RecognizedIntent { get; set; }
+    public string? IntelligenceMode { get; set; }
+    public DateTimeOffset? EvidenceSnapshotAt { get; set; }
+    public int? EvidenceCount { get; set; }
+    public string[]? EvidenceFields { get; set; }
+    public int? ContextCharacters { get; set; }
+    public int? VisibleAnswerCharacters { get; set; }
+    public bool? AnswerUseful { get; set; }
     public string? CatalogSource { get; set; }
     public bool ProfileFound { get; set; }
     public string? ProfilePath { get; set; }
@@ -54,6 +63,7 @@ public sealed class FabricRunDiagnostics
     public string? RuntimeHost { get; set; }
     public DateTimeOffset? RuntimeStartedAt { get; set; }
     public int? RuntimeProcessId { get; set; }
+    public int? RuntimeProcessExitCode { get; set; }
     public string? ApiVersion { get; set; }
     public bool? ModelFound { get; set; }
     public string? ActualDigest { get; set; }
@@ -73,6 +83,13 @@ public sealed class FabricRunDiagnostics
     public bool InferenceStarted { get; set; }
     public bool? InferenceSucceeded { get; set; }
     public bool? InferenceRetriedAfterTransientError { get; set; }
+    public int? NemotronRequestAttempts { get; set; }
+    public bool? NemotronResponseReceived { get; set; }
+    public bool? NemotronSemanticPass { get; set; }
+    public string? NemotronSemanticFailure { get; set; }
+    public string? NemotronRuntimeStateAtRequest { get; set; }
+    public string? NemotronRuntimeState { get; set; }
+    public bool? NemotronFallbackUsed { get; set; }
     public DateTimeOffset? InferenceStartedAt { get; set; }
     public DateTimeOffset? InferenceCompletedAt { get; set; }
     public double? AssistantElapsedMilliseconds { get; set; }
@@ -110,9 +127,31 @@ public sealed class FabricRunDiagnostics
     public string? FinalProvider { get; set; }
     public bool? RealModel { get; set; }
     public string? FallbackReason { get; set; }
+    public string? FailureCategory { get; set; }
     public string? FallbackDetail { get; set; }
     public string? ExceptionType { get; set; }
     public string? ExceptionDetail { get; set; }
+    public FabricPhaseTiming RuntimeStartRequested { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming RuntimeProcessStarted { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming ListenerReady { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming ModelLoadRequested { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming ModelResident { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming InferenceRequestSent { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming FirstTokenReceived { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming LastTokenReceived { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming InferenceCompleted { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming ValidationStarted { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming ValidationCompleted { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming RepairInferenceRequestSent { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming RepairFirstTokenReceived { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming RepairLastTokenReceived { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming RepairInferenceCompleted { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming RepairValidationStarted { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming RepairValidationCompleted { get; set; } = FabricPhaseTiming.NotReached;
+    public FabricPhaseTiming RuntimeCleanup { get; set; } = FabricPhaseTiming.NotReached;
+    public double? SystemCpuPercent { get; set; }
+    public double? GpuPercent { get; set; }
+    public long? RuntimeProcessWorkingSetBytes { get; set; }
 
     public void Update(Action<FabricRunDiagnostics> update)
     {
@@ -123,6 +162,16 @@ public sealed class FabricRunDiagnostics
         }
 
     }
+}
+
+public sealed record FabricPhaseTiming(DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt,
+    double? DurationMilliseconds, string Result)
+{
+    public static FabricPhaseTiming NotReached { get; } = new(null, null, null, "NotReached");
+    public static FabricPhaseTiming At(DateTimeOffset at, string result) => new(at, at, 0, result);
+    public static FabricPhaseTiming From(DateTimeOffset startedAt, DateTimeOffset completedAt,
+        double durationMilliseconds, string result) =>
+        new(startedAt, completedAt, Math.Max(0, durationMilliseconds), result);
 }
 
 public sealed record FabricResponseShape(int Characters, string? FirstCharacter, string? LastCharacter,

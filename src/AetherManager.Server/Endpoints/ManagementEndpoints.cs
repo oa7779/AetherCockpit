@@ -13,9 +13,9 @@ internal static class ManagementEndpoints
         admin.MapGet("/actions", (CancellationToken token) =>
             {
                 token.ThrowIfCancellationRequested();
-                return TypedResults.Ok(ManagedActionCatalog.All.Select(action => new ManagedActionDescription(
+                return TypedResults.Ok(ManagedActionCatalog.All.Where(action => !action.ChangesSystem).Select(action => new ManagedActionDescription(
                     action.Id, action.Name, action.Category, action.ChangesSystem, action.CanAutoRepair, action.RequiredCommands)));
-            }).WithSummary("List fixed administrative actions and their risk classification");
+            }).WithSummary("List fixed read-only administrative actions");
         admin.MapGet("/devices", async (IManagementService service, CancellationToken token) =>
             TypedResults.Ok(await service.GetStatusesAsync(token))).WithSummary("Read client liveness and permissions");
         admin.MapPut("/devices/{id:guid}/policy", async (Guid id, ManagementPolicy request,
@@ -26,7 +26,7 @@ internal static class ManagementEndpoints
             {
                 var job = await service.CreateJobAsync(id, request, token);
                 return TypedResults.Created($"/api/v1/admin/management/jobs/{job.Id}", job);
-            }).WithSummary("Queue a fixed action with explicit confirmation for changes");
+            }).WithSummary("Queue a fixed read-only diagnostic action");
         admin.MapGet("/jobs", async (Guid? deviceId, IManagementService service, CancellationToken token) =>
             TypedResults.Ok(await service.GetJobsAsync(deviceId, token))).WithSummary("List the latest 500 jobs");
         admin.MapGet("/jobs/{id:guid}", async Task<Microsoft.AspNetCore.Http.HttpResults.Results<

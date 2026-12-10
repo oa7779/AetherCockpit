@@ -195,7 +195,7 @@ internal static class DesktopLayer
             return result == IntPtr.Zero;
         }, IntPtr.Zero);
         return result != IntPtr.Zero ? result :
-            throw new InvalidOperationException("Die Desktop-Gadget-Ebene wird von dieser Explorer-Konfiguration nicht angeboten.");
+            throw new InvalidOperationException("Die xBar-Modulebene wird von dieser Explorer-Konfiguration nicht angeboten.");
     }
     private delegate bool EnumCallback(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string name, string? title);

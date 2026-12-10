@@ -7,7 +7,7 @@
   <data name="App.AdminRequired.Body" xml:space="preserve"><value>AETHER requires administrator rights. Approve the Windows UAC prompt when starting the application.</value></data>
   <data name="App.AdminRequired.Title" xml:space="preserve"><value>AETHER / Administrator rights required</value></data>
   <data name="Desktop.Settings.Title" xml:space="preserve"><value>AETHER / Desktop, transparency, and parameters</value></data>
-  <data name="Desktop.Settings.Header" xml:space="preserve"><value>DESKTOP / GADGETS</value></data>
+  <data name="Desktop.Settings.Header" xml:space="preserve"><value>DESKTOP / XBAR</value></data>
   <data name="Desktop.Settings.Appearance" xml:space="preserve"><value>APPEARANCE AND LANGUAGE</value></data>
   <data name="Desktop.Settings.Copyright" xml:space="preserve"><value>Copyright (c) 2026 Olaf Weins</value></data>
   <data name="Desktop.Settings.BackgroundDescription" xml:space="preserve"><value>Read Windows events, devices, adapters, installed apps, and drivers every 30 minutes. The latest report remains local. No repairs are run. At Windows sign-in, checks run only if the separately approved AETHER startup task is configured.</value></data>
@@ -28,17 +28,17 @@
   <data name="Desktop.Settings.Opacity" xml:space="preserve"><value>Opacity 20–100%</value></data>
   <data name="Desktop.Settings.MainWindow" xml:space="preserve"><value>Main window</value></data>
   <data name="Desktop.Settings.XBar" xml:space="preserve"><value>xBar</value></data>
-  <data name="Desktop.Settings.Gadgets" xml:space="preserve"><value>All gadgets (also adjustable individually on each gadget)</value></data>
-  <data name="Desktop.Settings.GadgetsEnabled" xml:space="preserve"><value>Show desktop gadgets (independent of the main window)</value></data>
+  <data name="Desktop.Settings.Gadgets" xml:space="preserve"><value>xBar modules (also adjustable within xBar)</value></data>
+  <data name="Desktop.Settings.GadgetsEnabled" xml:space="preserve"><value>Show xBar modules (independent of the main window)</value></data>
   <data name="Desktop.Settings.BackgroundDiagnostics" xml:space="preserve"><value>Enable background diagnostics / every 30 minutes</value></data>
-  <data name="Desktop.Settings.WidgetParameters" xml:space="preserve"><value>PARAMETERS / for gadgets and xBar</value></data>
+  <data name="Desktop.Settings.WidgetParameters" xml:space="preserve"><value>PARAMETERS / xBar modules</value></data>
   <data name="Desktop.Settings.Cpu" xml:space="preserve"><value>CPU</value></data>
   <data name="Desktop.Settings.Memory" xml:space="preserve"><value>RAM</value></data>
   <data name="Desktop.Settings.Gpu" xml:space="preserve"><value>GPU</value></data>
   <data name="Desktop.Settings.Temperatures" xml:space="preserve"><value>Temperatures: CPU, GPU, SSD</value></data>
   <data name="Desktop.Settings.Network" xml:space="preserve"><value>Network: download / upload</value></data>
   <data name="Desktop.Settings.Drives" xml:space="preserve"><value>Drives: used/free charts</value></data>
-  <data name="Desktop.Settings.GadgetHelp" xml:space="preserve"><value>Drag a gadget by its title. Position and opacity are saved. Minimize, restore, and exit using the AETHER icon by the clock.</value></data>
+  <data name="Desktop.Settings.GadgetHelp" xml:space="preserve"><value>Dock or float xBar from its header. Position, monitor, and opacity are saved. Minimize, restore, and exit using the AETHER icon by the clock.</value></data>
   <data name="Desktop.Settings.NetworkButton" xml:space="preserve"><value>Network monitor / Npcap / alerts</value></data>
   <data name="Desktop.Settings.ChangesSaved" xml:space="preserve"><value>Changes are saved locally immediately. Configure or remove the startup task only through the installed setup.</value></data>
   <data name="Skin.Retro" xml:space="preserve"><value>Retro Neon (original)</value></data>
@@ -108,10 +108,10 @@
   <data name="Tray.Open" xml:space="preserve"><value>Open AETHER</value></data>
   <data name="Tray.Settings" xml:space="preserve"><value>Desktop / transparency / parameters</value></data>
   <data name="Tray.Network" xml:space="preserve"><value>Network monitor</value></data>
-  <data name="Tray.GadgetsToggle" xml:space="preserve"><value>Minimize / restore gadgets</value></data>
-  <data name="Tray.GadgetsClose" xml:space="preserve"><value>Close gadgets</value></data>
+  <data name="Tray.GadgetsToggle" xml:space="preserve"><value>Minimize / restore xBar</value></data>
+  <data name="Tray.GadgetsClose" xml:space="preserve"><value>Close xBar modules</value></data>
   <data name="Tray.Exit" xml:space="preserve"><value>Exit AETHER completely</value></data>
-  <data name="Tray.GadgetsDisabled" xml:space="preserve"><value>Desktop gadgets disabled: {0} You can enable them again in Settings.</value></data>
+  <data name="Tray.GadgetsDisabled" xml:space="preserve"><value>xBar modules disabled: {0} You can enable them again in Settings.</value></data>
   <data name="Tray.NetworkNotice" xml:space="preserve"><value>AETHER / Network notice</value></data>
   <data name="Tray.DiagnosticsNotice" xml:space="preserve"><value>AETHER / Background diagnostics</value></data>
   <data name="Safety.RestartNow.Title" xml:space="preserve"><value>Confirm restart</value></data>

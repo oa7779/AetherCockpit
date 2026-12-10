@@ -12,12 +12,25 @@ herunter.
 - Modelldateien: separat gespeicherte lokale Dateien, nicht in Portable,
   Setup oder Serverpaket enthalten
 
-Andere Modelle sind für Beta 55 weder auswählbar noch freigegeben. Nemotron
-3 Nano 4B bleibt technisch abgelehnt; Nemotron 3 Nano 30B besitzt keinen
-vollständigen Hardware-Qualifikationsnachweis. Beide sind nicht Bestandteil
-der Beta-55-Modellauswahl.
+Andere Modelle sind weder auswählbar noch freigegeben. Nemotron 3 Nano 4B
+bleibt technisch abgelehnt; Nemotron 3 Nano 30B besitzt keinen vollständigen
+Hardware-Qualifikationsnachweis. Beide sind nicht Bestandteil der aktuellen
+automatischen Modellauswahl.
 
 ## Einrichtung
+
+Das Hauptsetup führt vor dem Installieren eine lesende Hardwarebewertung aus.
+Sie ist kein Lastbenchmark und nutzt dieselbe Tier- und Modellprüfung wie der
+Modellassistent. Fehlende Messwerte lassen den deterministischen Pfad bestehen;
+die Modelleignung wird unmittelbar vor der Einrichtung erneut geprüft.
+Eine fehlgeschlagene Bewertung stoppt Setup vor der Installation.
+Der Plan weist das selbstenthaltende Windows-x64-Paket samt .NET-Runtime,
+separate Bildschirmschoner-/Zentralverwaltungsoptionen und den lokalen
+KI-Ausführungspfad aus. Aktuell ist nur Phi 4 Mini freigegeben. Ollama und das
+Modell werden nur im getrennten KI-Setup nach ausdrücklicher Auswahl,
+Lizenzannahme sowie erneuter Hardware- und Integritätsprüfung eingerichtet.
+Passt das Modell nicht, bleibt AETHER beim deterministischen Produktpfad;
+andere Modelle, Treiber und externe Frameworks werden nicht nachgeladen.
 
 1. Im installierten Produkt die Startmenü-Verknüpfung **AETHER Lokale KI
    einrichten** beziehungsweise im Portable-Verzeichnis

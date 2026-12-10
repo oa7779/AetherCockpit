@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using AetherMaintenanceService.Core;
 using SystemCockpit;
 using SystemCockpit.Services;
 
@@ -12,6 +13,33 @@ internal static class Program
     {
         try
         {
+            if (args.Length == 3 && args[0] == "--runtime-worker")
+                return AetherMaintenanceRuntimeWorker.RunAsync(args[1], args[2],
+                    CancellationToken.None).GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--maintenance-ipc-e2e")
+                return AetherMaintenanceIpcE2ETests.RunAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--maintenance-ipc-e2e-child")
+                return AetherMaintenanceIpcE2ETests.RunChildAsync().GetAwaiter().GetResult();
+            if (args.Length is 2 or 3 && args[0] == "--maintenance-ipc-e2e-caller")
+                return AetherMaintenanceIpcE2ETests.RunCallerAsync(args[1],
+                    args.Length == 3 ? args[2] : null).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0].StartsWith("--qwen35-4b-", StringComparison.Ordinal))
+                PhiModelDecisionBenchmark.SelectQwen4B();
+            if (args.Length > 0 && args[0] == "--qwen35-4b-pinned-download" &&
+                (args.Length != 3 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Der gepinnte 4B-Download benötigt die Live-Freigabe und einen neuen absoluten Reportpfad.");
+            if (args.Length > 0 && args[0] == "--qwen35-4b-offline-partial-commit" &&
+                args.Length != 2)
+                throw new ArgumentException("Der Offline-Storecommit benötigt einen neuen absoluten Reportpfad.");
+            if (args.Length > 0 && args[0] == "--qwen35-4b-final-provider-acceptance" &&
+                (args.Length != 3 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Der 4B-Smoke benötigt die Live-Freigabe und einen neuen absoluten Reportpfad.");
+            if (args.Length > 0 && args[0] == "--qwen35-4b-small-tier-benchmark" &&
+                (args.Length != 4 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Der 4B-Benchmark benötigt die Live-Freigabe, einen neuen Reportpfad und die Phi-Baseline.");
+            if (args.Length > 0 && args[0] == "--qwen35-4b-ollama-04016-benchmark" &&
+                (args.Length != 4 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Der isolierte 0.40.16-Benchmark benötigt die Live-Freigabe, einen neuen Reportpfad und die Phi-Baseline.");
             if (args.Length > 0 && args[0] == "--guardian-etw-matrix" && args.Length != 2)
                 throw new ArgumentException("--guardian-etw-matrix benötigt genau eine neue absolute JSON-Ergebnisdatei.");
             if (args.Length > 0 && args[0] == "--guardian-etw-size-loss-probe" && args.Length != 2)
@@ -21,12 +49,248 @@ internal static class Program
             if (args.Length > 0 && args[0] == "--model-qualification" &&
                 (args.Length != 5 || args[1] != "--allow-live-local-model-inference"))
                 throw new ArgumentException("--model-qualification benötigt --allow-live-local-model-inference, Phi-Store, Nemotron-Store und eine neue absolute JSON-Ergebnisdatei.");
+            if (args.Length > 0 && args[0] == "--phi-model-decision-gate" &&
+                (args.Length != 3 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("--phi-model-decision-gate benötigt --allow-live-local-model-inference und eine neue absolute JSON-Ergebnisdatei.");
+            if (args.Length > 0 && (args[0] == "--qwen35-2b-download" &&
+                (args.Length != 3 || args[1] != "--allow-live-local-model-inference") ||
+                args[0] == "--qwen35-2b-inventory-provider-smoke" &&
+                (args.Length != 4 || args[1] != "--allow-live-local-model-inference") ||
+                args[0] == "--qwen35-2b-controlled-cold-load" &&
+                (args.Length != 3 || args[1] != "--allow-live-local-model-inference") ||
+                args[0] == "--qwen35-2b-final-provider-acceptance" &&
+                (args.Length != 3 || args[1] != "--allow-live-local-model-inference")))
+                throw new ArgumentException("Qwen3.5-2B-Live-Schritte benötigen --allow-live-local-model-inference und neue absolute JSON-Ergebnisdateien.");
+            if (args.Length > 0 && args[0] == "--qwen35-2b-small-tier-benchmark" &&
+                (args.Length != 4 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Der Qwen3.5-2B-Benchmark benötigt --allow-live-local-model-inference, eine neue absolute JSON-Ergebnisdatei und den Phi-Baselinebericht.");
+            if (args.Length > 0 && args[0] == "--phi-golden-case-tests" && args.Length != 1)
+                throw new ArgumentException("--phi-golden-case-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--qwen35-manifest-index-contract-tests" && args.Length != 1)
+                throw new ArgumentException("--qwen35-manifest-index-contract-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--qwen35-store-reuse-contract-tests" && args.Length != 1)
+                throw new ArgumentException("--qwen35-store-reuse-contract-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--qwen35-golden-scheduler-contract-tests" && args.Length != 1)
+                throw new ArgumentException("--qwen35-golden-scheduler-contract-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--qwen35-golden-preflight-report-contract-tests" && args.Length != 1)
+                throw new ArgumentException("--qwen35-golden-preflight-report-contract-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--qwen35-golden-harness-end-to-end-tests" && args.Length != 1)
+                throw new ArgumentException("--qwen35-golden-harness-end-to-end-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--qwen35-final-acceptance-contract-tests" && args.Length != 1)
+                throw new ArgumentException("--qwen35-final-acceptance-contract-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--aether-local-ai-v2-offline-contract-tests" &&
+                args.Length != 1)
+                throw new ArgumentException("--aether-local-ai-v2-offline-contract-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--nemotron-v2-semantic-contract-tests" && args.Length != 1)
+                throw new ArgumentException("--nemotron-v2-semantic-contract-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--nemotron-v2-one-shot" && args.Length != 1)
+                throw new ArgumentException("--nemotron-v2-one-shot benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--nemotron-v2-one-shot-tests" && args.Length != 1)
+                throw new ArgumentException("--nemotron-v2-one-shot-tests benötigt keine weiteren Argumente.");
+            if (args.Length > 0 &&
+                (args[0] is "--nemotron-30b-v2-preflight" or "--nemotron-30b-v2-one-shot") &&
+                args.Length != 1)
+                throw new ArgumentException("Nemotron 30B V2 qualification commands benötigen keine weiteren Argumente.");
+            if (args.Length > 0 &&
+                (args[0] is "--nemotron-nano-9b-v2-preflight" or "--nemotron-nano-9b-v2-one-shot" or
+                    "--nemotron-nano-9b-v2-bartowski-preflight" or "--nemotron-nano-9b-v2-bartowski-one-shot" or
+                    "--nemotron-nano-12b-v2-preflight" or "--nemotron-nano-12b-v2-one-shot" or
+                    "--nemotron-nano-12b-v2-alexcovo-preflight" or "--nemotron-nano-12b-v2-alexcovo-one-shot") &&
+                args.Length != 1)
+                throw new ArgumentException("Nemotron Nano V2 qualification commands benötigen keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--nemotron-v2-nongenerative-runtime-probe" && args.Length != 1)
+                throw new ArgumentException("--nemotron-v2-nongenerative-runtime-probe benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--nemotron-v2-template-preflight" && args.Length != 1)
+                throw new ArgumentException("--nemotron-v2-template-preflight benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--nemotron-v2-template-preflight-recheck" && args.Length != 1)
+                throw new ArgumentException("--nemotron-v2-template-preflight-recheck benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--qwen35-2b-store-verification" && args.Length != 2)
+                throw new ArgumentException("--qwen35-2b-store-verification benötigt eine neue absolute JSON-Ergebnisdatei.");
+            if (args.Length > 0 && args[0] == "--ollama-provider-smoke" && args.Length != 1)
+                throw new ArgumentException("--ollama-provider-smoke benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--ollama-provider-diagnostic-smoke" && args.Length != 1)
+                throw new ArgumentException("--ollama-provider-diagnostic-smoke benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--ollama-inventory-smoke" && args.Length != 1)
+                throw new ArgumentException("--ollama-inventory-smoke benötigt keine weiteren Argumente.");
             if (args.Length > 0 && args[0] == "--normal-product-path" && args.Length != 1)
                 throw new ArgumentException("--normal-product-path benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--intelligence-anomalies-performance" && args.Length != 1)
+                throw new ArgumentException("--intelligence-anomalies-performance benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--intelligence-performance-only" && args.Length != 1)
+                throw new ArgumentException("--intelligence-performance-only benötigt keine weiteren Argumente.");
+            if (args.Length > 0 && args[0] == "--intelligence-runtime-reliability" && args.Length != 1)
+                throw new ArgumentException("--intelligence-runtime-reliability benötigt keine weiteren Argumente.");
             if (args.Length > 0 && (args[0] is "--guardian-etw-cpu-acceptance" or "--guardian-etw-cpu-diagnostic") &&
                 (args.Length != 3 || args[1] != "--enable-present-profile-privilege"))
                 throw new ArgumentException("Separater CPU-Modus benötigt zusätzlich --enable-present-profile-privilege und eine neue absolute JSON-Datei.");
             if (args.Length == 1 && args[0] == "--process-fixture") return ProcessAcceptanceTests.Fixture();
+            if (args.Length == 1 && args[0] == "--llama-provider-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunLlamaProviderContractsAsync().GetAwaiter().GetResult()} llama provider assertions.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--nemotron-product-provider-tests")
+            {
+                Console.WriteLine($"PASS: {NemotronProductProviderTests.RunAsync().GetAwaiter().GetResult()} Nemotron product provider assertions.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--aether-local-ai-v2-offline-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunLocalAiV2OfflineContractTests()} AETHER V2 offline assertions.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--nemotron-v2-semantic-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunNemotronSemanticContractTests()} Nemotron semantic assertions.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--nemotron-v2-one-shot")
+                return PhiModelDecisionBenchmark.RunNemotronV2OneShotAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-30b-v2-preflight")
+                return PhiModelDecisionBenchmark.RunNemotron30BV2PreflightAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-30b-v2-one-shot")
+                return PhiModelDecisionBenchmark.RunNemotron30BV2OneShotAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-nano-9b-v2-preflight")
+                return PhiModelDecisionBenchmark.RunNemotronNano9BV2PreflightAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-nano-9b-v2-one-shot")
+                return PhiModelDecisionBenchmark.RunNemotronNano9BV2OneShotAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-nano-9b-v2-bartowski-preflight")
+                return PhiModelDecisionBenchmark.RunNemotronNano9BBartowskiV2PreflightAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-nano-9b-v2-bartowski-one-shot")
+                return PhiModelDecisionBenchmark.RunNemotronNano9BBartowskiV2OneShotAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-nano-12b-v2-preflight")
+                return PhiModelDecisionBenchmark.RunNemotronNano12BV2PreflightAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-nano-12b-v2-one-shot")
+                return PhiModelDecisionBenchmark.RunNemotronNano12BV2OneShotAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-nano-12b-v2-alexcovo-preflight")
+                return PhiModelDecisionBenchmark.RunNemotronNano12BAlexcovoV2PreflightAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-nano-12b-v2-alexcovo-one-shot")
+                return PhiModelDecisionBenchmark.RunNemotronNano12BAlexcovoV2OneShotAsync().GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--nemotron-v2-one-shot-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunNemotronOneShotTestsAsync().GetAwaiter().GetResult()} Nemotron one-shot assertions.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--nemotron-v2-nongenerative-runtime-probe")
+            {
+                PhiModelDecisionBenchmark.RunNemotronNonGenerativeRuntimeProbeAsync().GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--nemotron-v2-template-preflight")
+            {
+                PhiModelDecisionBenchmark.RunNemotronTemplatePreflightAsync(
+                    "aether-nemotron-v2-template-preflight.json").GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--nemotron-v2-template-preflight-recheck")
+            {
+                PhiModelDecisionBenchmark.RunNemotronTemplatePreflightAsync(
+                    "aether-nemotron-v2-template-preflight-recheck.json").GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--llama-golden-harness-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunLlamaGoldenHarnessContractsAsync().GetAwaiter().GetResult()} llama Golden cases.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--llama-lifecycle-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunLlamaLifecycleContractsAsync().GetAwaiter().GetResult()} llama lifecycle assertions.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--hardware-snapshot-lifecycle-contract-tests")
+            {
+                Console.WriteLine($"PASS: {IntelligenceFabricTests.RunHardwareSnapshotLifecycleContractsAsync().GetAwaiter().GetResult()} hardware snapshot lifecycle assertions.");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--llama-lifecycle-fixture")
+                return PhiModelDecisionBenchmark.RunLlamaLifecycleFixture();
+            if (args.Length == 1 && args[0] == "--llama-artifact-contract-tests")
+            {
+                LlamaAcceptanceRuntime.ValidateArtifacts(Path.GetFullPath(
+                    Path.Combine("artifacts", "llama-cpp-b12631-cuda13.5-candidate-lock.json")));
+                Console.WriteLine("PASS: locked llama runtime and model digests.");
+                return 0;
+            }
+            if (args.Length == 2 && args[0] == "--ministral3-8b-offline-contract-tests")
+                return PhiModelDecisionBenchmark.RunMinistralOfflineContractTestsAsync(args[1]).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0] == "--ministral3-8b-golden-continuation" &&
+                (args.Length != 5 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Ministral Golden continuation requires explicit live-inference approval, the candidate lock, the prior zero-request report, and the Phi baseline.");
+            if (args.Length == 5 && args[0] == "--ministral3-8b-golden-continuation")
+                return PhiModelDecisionBenchmark.RunMinistralGoldenContinuationAsync(args[2], args[3], args[4]).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0] == "--ministral3-8b-qualification" &&
+                (args.Length != 4 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Ministral qualification requires explicit live-inference approval, the candidate lock, and the Phi baseline.");
+            if (args.Length == 4 && args[0] == "--ministral3-8b-qualification")
+                return PhiModelDecisionBenchmark.RunMinistral3QualificationAsync(args[2], args[3]).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0] == "--llama-qualification")
+            {
+                if (args.Length != 5 || args[1] != "--allow-live-local-model-inference")
+                    throw new ArgumentException("llama qualification requires live approval, a new run root, the candidate lock and Phi baseline.");
+                return PhiModelDecisionBenchmark.RunLlamaQualificationAsync(args[2], args[3], args[4]).GetAwaiter().GetResult();
+            }
+            if (args.Length == 2 && args[0] == "--granite4-micro-offline-contract-tests")
+                return PhiModelDecisionBenchmark.RunGraniteOfflineContractsAsync(args[1]).GetAwaiter().GetResult();
+            if (args.Length == 2 && args[0] == "--granite4-micro-valid-smoke-offline-contract")
+                return PhiModelDecisionBenchmark.RunGraniteValidSmokeOfflineContractsAsync(args[1]).GetAwaiter().GetResult();
+            if (args.Length == 2 && args[0] == "--granite4-micro-full-smoke-offline-contract")
+                return PhiModelDecisionBenchmark.RunGraniteValidSmokeOfflineContractsAsync(args[1]).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0] == "--granite4-micro-offline-path-qualified-continuation" &&
+                (args.Length != 5 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Granite offline-qualified continuation requires explicit live-inference approval, the candidate lock, Phi baseline, and preserved integration analysis.");
+            if (args.Length == 5 && args[0] == "--granite4-micro-offline-path-qualified-continuation")
+                return PhiModelDecisionBenchmark.RunGranite4MicroOfflinePathQualifiedContinuationAsync(
+                    args[2], args[3], args[4]).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0] == "--granite4-micro-valid-smoke-continuation" &&
+                (args.Length != 5 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Corrected Granite continuation requires explicit live-inference approval, the candidate lock, Phi baseline, and preserved integration analysis.");
+            if (args.Length == 5 && args[0] == "--granite4-micro-valid-smoke-continuation")
+                return PhiModelDecisionBenchmark.RunGranite4MicroValidSmokeContinuationAsync(
+                    args[2], args[3], args[4]).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0] == "--granite4-micro-final-golden-evidence-contract-tests" &&
+                args.Length != 3)
+                throw new ArgumentException("Final Granite Golden evidence contracts require the candidate lock and preserved 4/18 report.");
+            if (args.Length == 3 && args[0] == "--granite4-micro-final-golden-evidence-contract-tests")
+            {
+                var assertions = PhiModelDecisionBenchmark.ValidateGraniteFinalGoldenPriorEvidence(
+                    args[1], args[2]);
+                Console.WriteLine($"PASS: {assertions} prior Golden evidence contract assertion.");
+                return 0;
+            }
+            if (args.Length > 0 && args[0] == "--granite4-micro-final-golden-continuation" &&
+                (args.Length != 5 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Final Granite Golden continuation requires explicit live-inference approval, the candidate lock, Phi baseline, and preserved 4/18 report.");
+            if (args.Length > 0 && args[0] == "--granite4-micro-v2-renderer-qualification" &&
+                (args.Length != 3 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Granite V2 qualification requires explicit live-inference approval and the existing candidate lock.");
+            if (args.Length == 5 && args[0] == "--granite4-micro-final-golden-continuation")
+                return PhiModelDecisionBenchmark.RunGranite4MicroFinalGoldenContinuationAsync(
+                    args[2], args[3], args[4]).GetAwaiter().GetResult();
+            if (args.Length == 3 && args[0] == "--granite4-micro-v2-renderer-qualification")
+                return PhiModelDecisionBenchmark.RunGranite4MicroV2RendererQualificationAsync(
+                    args[2]).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0] == "--granite4-micro-qualification-continuation" &&
+                (args.Length != 5 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Granite continuation requires explicit live-inference approval, the candidate lock, Phi baseline, and preserved zero-request report.");
+            if (args.Length == 5 && args[0] == "--granite4-micro-qualification-continuation")
+                return PhiModelDecisionBenchmark.RunGranite4MicroQualificationContinuationAsync(
+                    args[2], args[3], args[4]).GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--granite4-micro-finalize-continuation-report")
+                return PhiModelDecisionBenchmark.FinalizeGraniteContinuationAfterSmokeFailure();
+            if (args.Length > 0 && args[0] == "--granite4-micro-download-once" &&
+                (args.Length != 3 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Granite one-shot download requires explicit live-operation approval and the candidate lock.");
+            if (args.Length == 3 && args[0] == "--granite4-micro-download-once")
+                return PhiModelDecisionBenchmark.RunGraniteDownloadOnceAsync(args[2]).GetAwaiter().GetResult();
+            if (args.Length == 2 && args[0] == "--granite4-micro-finalize-existing-download")
+                return PhiModelDecisionBenchmark.RunGraniteFinalizeExistingDownloadAsync(args[1]).GetAwaiter().GetResult();
+            if (args.Length > 0 && args[0] == "--granite4-micro-qualification" &&
+                (args.Length != 4 || args[1] != "--allow-live-local-model-inference"))
+                throw new ArgumentException("Granite qualification requires explicit live-inference approval, the candidate lock, and the completed Phi D baseline.");
+            if (args.Length == 4 && args[0] == "--granite4-micro-qualification")
+                return PhiModelDecisionBenchmark.RunGranite4MicroQualificationAsync(args[2], args[3]).GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "serve") return LocalOllamaRuntimeFixture.Run();
             if (args.Length == 1 && args[0] == "--guardian-trace-workload") return GuardianTraceMatrix.Workload();
             if (args.Length == 2 && args[0] == "--guardian-restart-child") return GuardianContinuationTests.RestartChild(args[1]);
             if (args.Length == 2 && args[0] == "--command-fixture") return CommandLifecycleTests.Fixture(args[1]);
@@ -41,6 +305,13 @@ internal static class Program
                 {
                     Source = new Uri($"pack://application:,,,/SystemCockpit;component/{source}")
                 });
+            if (args.Length == 2 && args[0] == "--assistant-visual-regression")
+            {
+                var assertions = AssistantVisualRegressionTests.Run(args[1]);
+                Console.WriteLine($"PASS: {assertions} assistant visual regression assertions.");
+                host.Shutdown();
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--published-branding-resource-contract")
             {
                 var assertions = BootTests.PublishedResourceContract();
@@ -54,11 +325,266 @@ internal static class Program
                 host.Shutdown();
                 return exit;
             }
+            if (args.Length == 3 && args[0] == "--phi-model-decision-gate")
+            {
+                var exit = PhiModelDecisionBenchmark.RunAsync(args[2]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 3 && args[0] == "--qwen35-2b-download")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen35SmallTierDownloadAsync(args[2]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 4 && args[0] == "--qwen35-2b-inventory-provider-smoke")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen35SmallTierProviderSmokeAsync(args[2], args[3]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 3 && args[0] == "--qwen35-2b-controlled-cold-load")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen35ControlledColdLoadAsync(args[2]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 3 && args[0] == "--qwen35-2b-final-provider-acceptance")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen35FinalProviderAcceptanceAsync(args[2]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 3 && args[0] == "--qwen35-4b-pinned-download")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen4BPinnedDownloadAsync(args[2]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 2 && args[0] == "--qwen35-4b-offline-partial-commit")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen4BOfflinePartialCommitAsync(args[1]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 3 && args[0] == "--qwen35-4b-final-provider-acceptance")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen35FinalProviderAcceptanceAsync(args[2]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 4 && args[0] == "--qwen35-4b-small-tier-benchmark")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen35SmallTierBenchmarkAsync(args[2], args[3]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 4 && args[0] == "--qwen35-4b-ollama-04016-benchmark")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen4BIsolatedOllama04016BenchmarkAsync(args[2], args[3]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-4b-golden-harness-end-to-end-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwenGoldenHarnessEndToEndAsync().GetAwaiter().GetResult()} Qwen 4B harness assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 4 && args[0] == "--qwen35-2b-small-tier-benchmark")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen35SmallTierBenchmarkAsync(args[2], args[3]).GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--ollama-provider-smoke")
+            {
+                var exit = PhiModelDecisionBenchmark.RunProviderSmokeAsync().GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--ollama-provider-diagnostic-smoke")
+            {
+                var exit = PhiModelDecisionBenchmark.RunProviderDiagnosticSmokeAsync().GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--ollama-inventory-smoke")
+            {
+                var exit = OllamaInventorySmoke.RunAsync().GetAwaiter().GetResult();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--phi-golden-case-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunGoldenCaseContracts()} synthetic Phi Golden Case assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-manifest-index-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwen35ManifestIndexContractTests()} Qwen manifest-index assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] is "--qwen35-store-reuse-contract-tests" or "--qwen35-4b-store-reuse-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwen35StoreReuseContractTests()} Qwen store-reuse assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-golden-scheduler-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwenGoldenSchedulerContractsAsync().GetAwaiter().GetResult()} Qwen scheduler assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-golden-preflight-report-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwenGoldenPreflightReportContractsAsync().GetAwaiter().GetResult()} Qwen preflight/report assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-golden-harness-end-to-end-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwenGoldenHarnessEndToEndAsync().GetAwaiter().GetResult()} Qwen harness end-to-end assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-runner-failure-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwenGoldenHarnessEndToEndAsync(runnerFailureOnly: true).GetAwaiter().GetResult()} Qwen runner failure assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-timeout-runner-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwenTimeoutRunnerContracts()} Qwen timeout runner assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-pinned-download-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwenPinnedDownloadTestsAsync().GetAwaiter().GetResult()} Qwen pinned-download assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--qwen35-final-acceptance-contract-tests")
+            {
+                Console.WriteLine($"PASS: {PhiModelDecisionBenchmark.RunQwen35FinalAcceptanceContractTests()} Qwen final-acceptance assertions.");
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 2 && args[0] == "--qwen35-2b-store-verification")
+            {
+                var exit = PhiModelDecisionBenchmark.RunQwen35StoreVerification(args[1]);
+                host.Shutdown();
+                return exit;
+            }
             if (args.Length == 1 && args[0] == "--normal-product-path")
             {
                 var exit = NormalProductPathAcceptance.Run();
                 host.Shutdown();
                 return exit;
+            }
+            if (args.Length == 1 && args[0] == "--intelligence-anomalies-performance")
+            {
+                var exit = NormalProductPathAcceptance.RunAnomaliesAndPerformance();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--intelligence-performance-only")
+            {
+                var exit = NormalProductPathAcceptance.RunPerformanceOnly();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--intelligence-runtime-reliability")
+            {
+                var exit = NormalProductPathAcceptance.RunRuntimeReliability();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--guardian-real-ai-path")
+            {
+                var exit = NormalProductPathAcceptance.RunGuardianAi();
+                host.Shutdown();
+                return exit;
+            }
+            if (args.Length == 1 && args[0] == "--windows-slow-real-path")
+            {
+                var previousContext = SynchronizationContext.Current;
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                SynchronizationContext.SetSynchronizationContext(
+                    new System.Windows.Threading.DispatcherSynchronizationContext(dispatcher));
+                var assistant = new SystemCockpit.Controls.WindowsProblemAssistant();
+                var operation = assistant.RunDiagnosisAsync();
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                _ = operation.ContinueWith(_ => dispatcher.BeginInvoke(
+                    new Action(() => frame.Continue = false)), TaskScheduler.Default);
+                if (!operation.IsCompleted) System.Windows.Threading.Dispatcher.PushFrame(frame);
+                operation.GetAwaiter().GetResult();
+                var findings = ((System.Windows.Controls.ItemsControl)assistant.FindName("Findings")).Items.Count;
+                var footer = ((System.Windows.Controls.TextBlock)assistant.FindName("Footer")).Text;
+                if (findings < 6 || string.IsNullOrWhiteSpace(footer))
+                    throw new InvalidOperationException("Der reale Windows-langsam-Assistent lieferte keinen vollständigen benutzerlesbaren Abschluss.");
+                Console.WriteLine($"PASS Windows-langsam real: {findings} Prüfungen; Ergebnis={footer}");
+                SynchronizationContext.SetSynchronizationContext(previousContext);
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--windows-health-real-path")
+            {
+                foreach (var id in new[] { "dism-check", "sfc-verify" })
+                {
+                    var result = AetherOperations.ManagedActionRunner
+                        .RunAsync(AetherOperations.ManagedActionCatalog.Get(id), CancellationToken.None)
+                        .GetAwaiter().GetResult();
+                    if (result.ExitCode == 1 &&
+                        (result.Output.Contains("Fehler: 740", StringComparison.OrdinalIgnoreCase) ||
+                         result.Output.Contains("elevated", StringComparison.OrdinalIgnoreCase) ||
+                         result.Output.Contains("als Administrator angemeldet", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Console.WriteLine($"QUALIFIED RIGHTS CONTRACT {id}: Windows meldet fehlende erhöhte Rechte; keine Reparatur ausgeführt.");
+                        continue;
+                    }
+                    if (result.ExitCode != 0 || result.Truncated)
+                        throw new InvalidOperationException(
+                            $"{id} war nicht vollständig lesbar: Exit={result.ExitCode}, gekürzt={result.Truncated}, " +
+                            $"Output={result.Output}");
+                    Console.WriteLine($"PASS Windows-Gesundheitsprüfung real: {id}; keine Reparatur ausgeführt.");
+                }
+                host.Shutdown();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--cleanup-acceptance")
+            {
+                var root = Path.Combine(Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData), "AetherCockpit", "CleanupAcceptance");
+                Directory.CreateDirectory(root);
+                var file = Path.Combine(root, "aether-owned-acceptance.tmp");
+                try
+                {
+                    File.WriteAllText(file, "AETHER safe cleanup acceptance");
+                    File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-8));
+                    var cleaner = new TempCleaner(root);
+                    var scan = cleaner.Scan(CancellationToken.None);
+                    var candidate = scan.Files.Single(item =>
+                        item.Path.Equals(file, StringComparison.OrdinalIgnoreCase));
+                    var result = cleaner.DeleteSelected([candidate], CancellationToken.None);
+                    if (result.Deleted != 1 || result.Bytes != candidate.Bytes || result.Cancelled ||
+                        result.Issues.Count != 0 || File.Exists(file))
+                        throw new InvalidOperationException("AETHER-Cleanup-Acceptance wurde nicht bestätigt.");
+                    Console.WriteLine($"PASS AETHER-Cleanup real: {result.Deleted} Vorschau-Datei / {result.Bytes} Bytes bestätigt gelöscht.");
+                }
+                finally
+                {
+                    if (File.Exists(file)) File.Delete(file);
+                    if (Directory.Exists(root) && !Directory.EnumerateFileSystemEntries(root).Any())
+                        Directory.Delete(root);
+                }
+                host.Shutdown();
+                return 0;
             }
             if (args.Length == 2 && args[0] == "--process-proof")
             {
@@ -67,13 +593,37 @@ internal static class Program
             if (args.Length == 2 && args[0] == "--intelligence-proof")
             { SystemIntelligenceTests.Proof(args[1]); host.Shutdown(); return 0; }
             if (args.Length == 1 && args[0] == "--guardian-tests")
-            { Console.WriteLine($"PASS: {GuardianTests.Run() + GuardianContinuationTests.Run() + GuardianTraceTests.Run()} Guardian assertions."); host.Shutdown(); return 0; }
+            { Console.WriteLine($"PASS: {GuardianTests.Run() + GuardianContinuationTests.Run() + GuardianTraceTests.Run() + GuardianHealthTests.Run() + GuardianNetworkQualityTests.Run() + AetherSystemHealthTests.RunAsync().GetAwaiter().GetResult() + GuardianCasesTests.RunAsync().GetAwaiter().GetResult() + ManagerReportingRecoveryTests.Run() + AetherDesignPackagesTests.Run()} Guardian assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--system-agent-tests")
+            { Console.WriteLine($"PASS: {SystemAgentGovernanceTests.RunAsync().GetAwaiter().GetResult() + AetherIntegrityTests.RunAsync().GetAwaiter().GetResult() + AetherAriaIntegrationTests.Run()} System-agent assertions."); host.Shutdown(); return 0; }
+            if (args.Length is 1 or 2 && args[0] == "--aria-integration-tests")
+            { Console.WriteLine($"PASS: {AetherAriaIntegrationTests.Run(args.Length == 2 ? args[1] : null)} AST integration assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 2 && args[0] == "--aria-cross-runtime-host")
+            { AetherAriaIntegrationTests.CrossRuntimeHost(args[1]); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--maintenance-service-tests")
+            { Console.WriteLine($"PASS: {AetherMaintenanceServiceTests.RunAsync().GetAwaiter().GetResult()} maintenance-service assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--operations-tests")
+            { Console.WriteLine($"PASS: {OperationsTests.Run()} Operations assertions."); host.Shutdown(); return 0; }
             if (args.Length == 1 && args[0] == "--admin-platform-tests")
             { Console.WriteLine($"PASS: {PlatformTests.Contracts() + PlatformTests.Execution().GetAwaiter().GetResult() + PlatformTests.Interface()} administration platform assertions."); host.Shutdown(); return 0; }
             if (args.Length is 1 or 2 && args[0] == "--intelligence-fabric-tests")
-            { Console.WriteLine($"PASS: {IntelligenceFabricTests.Run(args.Length == 2 ? args[1] : null).GetAwaiter().GetResult() + IntelligenceAssistantTests.Run().GetAwaiter().GetResult() + LocalAiSetupTests.Run() + IntelligenceFabricTests.Interface()} Intelligence Fabric assertions."); host.Shutdown(); return 0; }
+            { Console.WriteLine($"PASS: {OllamaStreamContractTests.Run().GetAwaiter().GetResult() + IntelligenceFabricTests.Run(args.Length == 2 ? args[1] : null).GetAwaiter().GetResult() + IntelligenceFallbackPresentationTests.Run() + IntelligenceAssistantTests.Run().GetAwaiter().GetResult() + LocalAiSetupTests.Run() + AetherLocalGermanSpeechTests.Run() + IntelligenceFabricTests.Interface()} Intelligence Fabric assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--intelligence-assistant-tests")
+            { Console.WriteLine($"PASS: {IntelligenceAssistantTests.Run().GetAwaiter().GetResult()} Intelligence Assistant assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--intelligence-fallback-presentation-tests")
+            { Console.WriteLine($"PASS: {IntelligenceFallbackPresentationTests.Run()} fallback presentation assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--intelligence-fabric-core-tests")
+            { Console.WriteLine($"PASS: {OllamaStreamContractTests.Run().GetAwaiter().GetResult() + IntelligenceFabricTests.Run().GetAwaiter().GetResult() + IntelligenceFallbackPresentationTests.Run()} Intelligence Fabric core assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--ollama-stream-contract-tests")
+            { Console.WriteLine($"PASS: {OllamaStreamContractTests.Run().GetAwaiter().GetResult()} Ollama stream contract assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--intelligence-wpf-model-retest")
+            { Console.WriteLine($"PASS: {IntelligenceFabricTests.RunModelRetestOnly()} WPF model-retest assertions."); host.Shutdown(); return 0; }
             if (args.Length == 2 && args[0] == "--workspace-design-proof")
             { Console.WriteLine($"PASS: {WorkspaceDesignTests.Run(args[1])} workspace design assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 2 && args[0] == "--presence-visual-proof")
+            { Console.WriteLine($"PASS: {PresenceVisualTests.Run(args[1])} responsive presence assertions."); host.Shutdown(); return 0; }
+            if (args.Length == 1 && args[0] == "--speech-playback-proof")
+            { Console.WriteLine($"PASS: {AetherLocalGermanSpeechTests.RealPlaybackAsync().GetAwaiter().GetResult()} local speech playback assertions."); host.Shutdown(); return 0; }
             if (args.Length == 1 && args[0] == "--guardian-trace-tests")
             { Console.WriteLine($"PASS: {GuardianTraceTests.Run()} Deep Trace assertions."); host.Shutdown(); return 0; }
             if (args.Length == 2 && args[0] == "--guardian-proof")
@@ -202,6 +752,9 @@ internal static class Program
             _assertions += GuardianTests.Run();
             _assertions += GuardianContinuationTests.Run();
             _assertions += GuardianTraceTests.Run();
+            _assertions += GuardianHealthTests.Run();
+            _assertions += GuardianNetworkQualityTests.Run();
+            _assertions += AetherDesignPackagesTests.Run();
             _assertions += CommandLifecycleTests.Run();
             _assertions += DashboardTests.Run();
             _assertions += NeonFrameTests.Run();
@@ -233,6 +786,12 @@ internal static class Program
             var scrFullscreenIndex = Array.IndexOf(args, "--screensaver-fullscreen");
             if (scrFullscreenIndex >= 0 && scrFullscreenIndex + 1 < args.Length)
                 _assertions += ScreensaverTests.ProcessFullscreen(args[scrFullscreenIndex + 1]);
+            var scrConfigureIndex = Array.IndexOf(args, "--screensaver-configure");
+            if (scrConfigureIndex >= 0 && scrConfigureIndex + 1 < args.Length)
+                _assertions += ScreensaverTests.ProcessConfigure(args[scrConfigureIndex + 1]);
+            var scrPerformanceIndex = Array.IndexOf(args, "--screensaver-performance");
+            if (scrPerformanceIndex >= 0 && scrPerformanceIndex + 1 < args.Length)
+                _assertions += ScreensaverTests.ProcessPerformanceProof(args[scrPerformanceIndex + 1]);
             if (args.Contains("--screensaver-ui"))
             {
                 var index = Array.IndexOf(args, "--screensaver-screenshot");
@@ -242,6 +801,7 @@ internal static class Program
             {
                 var index = Array.IndexOf(args, "--board-screenshot");
                 _assertions += HardwareBoardTests.Ui(index >= 0 && index + 1 < args.Length ? args[index + 1] : null);
+                _assertions += ActivityVisualTests.Ui();
             }
             if (args.Contains("--board-live"))
             {
@@ -535,7 +1095,8 @@ internal static class Program
         Assert(value.Height >= 32 && value.Width >= 100, "Template metric values use large segmented LED display");
         Assert(instrument.Children.OfType<SystemCockpit.Controls.NeonGauge>().Count() == 1, "Metric uses segmented neon instrument");
         var pages = (System.Windows.Controls.TabControl)window.FindName("Pages");
-        Assert(pages.Items.Count == 17 && pages.Items.Cast<System.Windows.Controls.TabItem>().Any(t => Equals(t.Tag, "IntelligenceFabric")) &&
+        Assert(pages.Items.Count == 19 && pages.Items.Cast<System.Windows.Controls.TabItem>().Any(t => Equals(t.Tag, "VirtualMachines")) &&
+            pages.Items.Cast<System.Windows.Controls.TabItem>().Any(t => Equals(t.Tag, "IntelligenceFabric")) &&
             pages.Items.Cast<System.Windows.Controls.TabItem>().Any(t => Equals(t.Tag, "HardwareIntelligence")) &&
             pages.Items.Cast<System.Windows.Controls.TabItem>().Any(t => Equals(t.Tag, "SystemIntelligence")) &&
             pages.Items.Cast<System.Windows.Controls.TabItem>().Any(t => Equals(t.Tag, "Guardian")),
@@ -543,7 +1104,7 @@ internal static class Program
         var pageHeaders = pages.Items.Cast<System.Windows.Controls.TabItem>().Select(t => (string)t.Header).ToList();
         Assert(pageHeaders[^1] == "Hilfe" && pageHeaders.IndexOf("Sensoren") < pageHeaders.IndexOf("Messauswertung") &&
             pageHeaders.IndexOf("Diagnose") < pageHeaders.IndexOf("Cache-Bereinigung") &&
-            pageHeaders.IndexOf("Cache-Bereinigung") < pageHeaders.IndexOf("Systemverwaltung"),
+            pageHeaders.IndexOf("Cache-Bereinigung") < pageHeaders.IndexOf("System und Geräte verwalten"),
             "Tabs follow observe-analyze-check-act-help order");
         Assert(pages.Items.Cast<System.Windows.Controls.TabItem>().All(t => t.ToolTip is string { Length: > 10 }),
             "Every main module explains itself via tooltip");
@@ -554,8 +1115,8 @@ internal static class Program
             .Children.OfType<System.Windows.Controls.Expander>().SelectMany(group =>
                 ((System.Windows.Controls.StackPanel)group.Content).Children.OfType<System.Windows.Controls.Button>())
             .Where(b => b.Tag is string route && pageRoutes.Contains(route)).ToList();
-        Assert(navButtons.Count == 17 && navButtons.All(b => pageRoutes.Contains((string)b.Tag)) &&
-            navButtons.Select(b => (string)b.Tag).Distinct().Count() == 17,
+        Assert(navButtons.Count == 19 && navButtons.All(b => pageRoutes.Contains((string)b.Tag)) &&
+            navButtons.Select(b => (string)b.Tag).Distinct().Count() == 19,
             "Left rubric buttons map one-to-one onto real page routes including system intelligence and help");
         var navBack = (System.Windows.Controls.Button)window.FindName("NavBack");
         var navForward = (System.Windows.Controls.Button)window.FindName("NavForward");
@@ -567,13 +1128,13 @@ internal static class Program
             "Breadcrumb shows current page; back enabled after visiting submodules");
         var backClick = typeof(MainWindow).GetMethod("NavBackClicked", flags)!;
         backClick.Invoke(window, [navBack, new System.Windows.RoutedEventArgs()]);
-        Assert((string)((System.Windows.Controls.TabItem)pages.SelectedItem).Header == "Systemverwaltung" && navForward.IsEnabled,
+        Assert((string)((System.Windows.Controls.TabItem)pages.SelectedItem).Header == "System und Geräte verwalten" && navForward.IsEnabled,
             "Back returns to previous view without the left bar; forward becomes available");
         backClick.Invoke(window, [navBack, new System.Windows.RoutedEventArgs()]);
         Assert((string)((System.Windows.Controls.TabItem)pages.SelectedItem).Header == "Systemübersicht",
             "History walks back to the main level");
         typeof(MainWindow).GetMethod("NavForwardClicked", flags)!.Invoke(window, [navForward, new System.Windows.RoutedEventArgs()]);
-        Assert((string)((System.Windows.Controls.TabItem)pages.SelectedItem).Header == "Systemverwaltung",
+        Assert((string)((System.Windows.Controls.TabItem)pages.SelectedItem).Header == "System und Geräte verwalten",
             "Forward replays the undone navigation");
         selectPage.Invoke(window, ["Cockpit"]);
         Assert(MainWindow.CsvCell("=cmd").StartsWith("\"'="), "CSV formula injection neutralized");

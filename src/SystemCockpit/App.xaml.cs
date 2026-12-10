@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 
 namespace SystemCockpit;
@@ -9,6 +11,19 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        if (Services.AetherMaintenanceHealthSmoke.IsRequested(e.Args))
+        {
+            var smokeExitCode = await Services.AetherMaintenanceHealthSmoke.RunAsync();
+            Shutdown(smokeExitCode);
+            return;
+        }
+        if (Services.AetherProgramStartupHealthProbe.IsRequested(e.Args))
+        {
+            var probeExitCode = await Services.AetherProgramStartupHealthProbe.RunAsync(e.Args);
+            Shutdown(probeExitCode);
+            return;
+        }
+        var helpStart = e.Args.Contains("--help", StringComparer.Ordinal);
         var launch = Services.IntelligenceRunLog.ProcessContext();
         launch.Stage = "ProcessStarted";
         Services.IntelligenceRunLog launchLog;
@@ -57,15 +72,23 @@ public partial class App : Application
             Services.DesktopText.Configure("de");
             System.Diagnostics.Trace.TraceError("AETHER Sprache: {0}", ex);
         }
-        if (!Services.SystemActions.IsAdmin())
-        {
-            MessageBox.Show(Services.DesktopText.Get("App.AdminRequired.Body"),
-                Services.DesktopText.Get("App.AdminRequired.Title"), MessageBoxButton.OK, MessageBoxImage.Error);
-            Shutdown(1);
-            return;
-        }
         base.OnStartup(e);
         var trayStart = e.Args.Contains("--tray", StringComparer.Ordinal);
+        if (helpStart)
+        {
+            if (!Services.EulaConsent.Default.IsAccepted())
+            {
+                MessageBox.Show("AETHER zuerst regulär öffnen und die Endnutzer-Lizenzvereinbarung bestätigen.",
+                    "AETHER Hilfe", MessageBoxButton.OK, MessageBoxImage.Information);
+                Shutdown(1);
+                return;
+            }
+            var help = new AetherHelpWindow();
+            MainWindow = help;
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+            help.Show();
+            return;
+        }
         if (trayStart && !System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "desktop-defaults.json")))
         {
             MessageBox.Show(Services.DesktopUiText.Get("App.TrayUnavailable"),

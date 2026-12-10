@@ -13,8 +13,9 @@ function Check([bool]$Condition, [string]$Message) {
     $script:assertions++
 }
 function Request([string]$Path, [string]$Method='GET', [object]$Body=$null, [string]$Token=$admin) {
-    $parameters = @{ Uri="$BaseUrl$Path"; Method=$Method; UseBasicParsing=$true; ErrorAction='Stop' }
-    if ($Token) { $parameters.Headers = @{Authorization="Bearer $Token"} }
+    $parameters = @{ Uri="$BaseUrl$Path"; Method=$Method; UseBasicParsing=$true; ErrorAction='Stop';
+        Headers=@{'User-Agent'='AETHER-Manager-Validation/1.0'} }
+    if ($Token) { $parameters.Headers.Authorization = "Bearer $Token" }
     if ($null -ne $Body) { $parameters.Body = $Body | ConvertTo-Json -Depth 12 -Compress; $parameters.ContentType='application/json' }
     Invoke-WebRequest @parameters
 }
@@ -38,9 +39,12 @@ $null = Request "/api/v1/admin/devices/$($device.deviceId)/approve" 'POST'
 $heartbeat = Json (Request '/api/v1/management/heartbeat' 'POST' @{clientVersion='test';allowChanges=$false;allowAutoRepair=$false} $device.deviceToken)
 Check (!$heartbeat.policy.allowChanges) 'Remote changes initially off'
 $actions = Json (Request '/api/v1/admin/management/actions')
-Check (@($actions | Where-Object canAutoRepair).Count -eq 1) 'Only narrow DNS auto repair exposed'
-Check (@($actions | Where-Object id -eq 'windows-update-install').Count -eq 1) 'Typed update action exposed'
+Check (@($actions | Where-Object canAutoRepair).Count -eq 0) 'No server-initiated repair exposed'
+Check (@($actions | Where-Object id -eq 'windows-update-search').Count -eq 1) 'Read-only update search exposed'
+Check (@($actions | Where-Object id -eq 'windows-update-install').Count -eq 0) 'Update installation is not remotely executable'
+Check (@($actions | Where-Object id -eq 'dns-cache-clear').Count -eq 0) 'DNS repair is not remotely executable'
 Rejected "/api/v1/admin/management/devices/$($device.deviceId)/jobs" 'POST' @{actionId='dns-cache-clear';confirmChanges=$true} $admin 409
+Rejected '/api/v1/management/auto-repair' 'POST' @{defaultResolverFailed=$true;configuredResolverSucceeded=$true} $device.deviceToken 409
 $jobResponse = Request "/api/v1/admin/management/devices/$($device.deviceId)/jobs" 'POST' @{actionId='inventory'}
 $job = Json $jobResponse
 Check ($jobResponse.StatusCode -eq 201 -and $jobResponse.Headers.Location) 'Job created with resource location'

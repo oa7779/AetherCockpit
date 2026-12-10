@@ -8,9 +8,9 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>0.7.0-beta.55</Version>
-    <AssemblyVersion>0.7.0.0</AssemblyVersion>
-    <FileVersion>0.7.0.55</FileVersion>
+    <Version>0.9.0-beta.1</Version>
+    <AssemblyVersion>0.9.0.0</AssemblyVersion>
+    <FileVersion>0.9.0.1</FileVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\aether.ico</ApplicationIcon>
     <Authors>Olaf Weins</Authors>
@@ -20,6 +20,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\AetherLocalAiSetup\AetherSetupHardwareProbe.cs" Link="Services\AetherSetupHardwareProbe.cs" />
+    <PackageReference Include="System.Speech" Version="10.0.0" />
     <ProjectReference Include="..\AetherOperations.Shared\AetherOperations.Shared.csproj" />
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
@@ -27,6 +29,9 @@
     <InternalsVisibleTo Include="AetherScreensaver" />
     <Resource Include="Assets\aether-logo.png" LogicalName="Assets\aether-logo.png" />
     <Resource Include="Assets\aether.ico" />
+    <Resource Include="Assets\DesignPackages\4K\aether-synthwave-horizon-4k.png" />
+    <Resource Include="Assets\DesignPackages\4K\aether-neon-grid-4k.png" />
+    <Resource Include="Assets\DesignPackages\4K\aether-outrun-mainboard-4k.png" />
     <None Remove="Assets\aether-logo.png" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <Content Include="..\..\LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
@@ -35,6 +40,17 @@
     <Content Include="..\..\BETA-TESTANLEITUNG.md" Link="BETA-TESTANLEITUNG.md" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\CHANGELOG.md" Link="CHANGELOG.md" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\docs\FEATURES.md" Link="docs\FEATURES.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\GUARDIAN.md" Link="docs\GUARDIAN.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\AETHER-WINDOWS-DESIGN.md" Link="docs\AETHER-WINDOWS-DESIGN.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\UPDATE-LIFECYCLE.md" Link="docs\UPDATE-LIFECYCLE.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\RELEASE-NOTES-0.9.0-beta.1.md" Link="docs\RELEASE-NOTES-0.9.0-beta.1.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\AST-ARIA-LOCAL-INTEGRATION.md" Link="docs\AST-ARIA-LOCAL-INTEGRATION.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\STORAGE-MONITORING.md" Link="docs\STORAGE-MONITORING.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\SCREENSAVER-PERFORMANCE.md" Link="docs\SCREENSAVER-PERFORMANCE.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\PERFORMANCE-MODE.md" Link="docs\PERFORMANCE-MODE.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\VIRTUAL-MACHINES.md" Link="docs\VIRTUAL-MACHINES.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\RESOURCE-BUDGET.md" Link="docs\RESOURCE-BUDGET.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\AETHER-DESIGN-SYSTEM.md" Link="docs\AETHER-DESIGN-SYSTEM.md" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\docs\HARDWARE-SENSORS.md" Link="docs\HARDWARE-SENSORS.md" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\docs\INSTALLATION.md" Link="docs\INSTALLATION.md" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\docs\INTELLIGENCE-ARCHITECTURE.md" Link="docs\INTELLIGENCE-ARCHITECTURE.md" CopyToPublishDirectory="PreserveNewest" />
@@ -43,6 +59,11 @@
     <Content Include="..\..\docs\INTELLIGENCE-OPERATIONS.md" Link="docs\INTELLIGENCE-OPERATIONS.md" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\docs\SECURITY-AND-PRIVACY.md" Link="docs\SECURITY-AND-PRIVACY.md" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\docs\USER-GUIDE.md" Link="docs\USER-GUIDE.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\config\nemotron-product-candidate-lock.json" Link="Nemotron\candidate-lock.json" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\artifacts\llama-cpp-b12631-cuda13.5-candidate-lock.json" Link="Nemotron\runtime-lock.json" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\artifacts\nemotron-3-nano-30b-a3b-chat-template.jinja" Link="Nemotron\chat-template.jinja" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\artifacts\aether-nemotron-v2-semantic-contract.md" Link="Nemotron\semantic-contract.md" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\config\aether-component-manifest.json" Link="Aether\component-manifest.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\tools\smartmontools-7.5-source.tar.gz" Link="tools\smartmontools-7.5-source.tar.gz" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\tools\smartctl.exe" Link="tools\smartctl.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\tools\provenance.json" Link="tools\provenance.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -53,8 +74,7 @@
   </ItemGroup>
 
   <Target Name="PublishDocumentationLogo" AfterTargets="Publish">
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\Assets\aether-logo.png"
-          DestinationFiles="$(PublishDir)src\SystemCockpit\Assets\aether-logo.png" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\Assets\aether-logo.png" DestinationFiles="$(PublishDir)src\SystemCockpit\Assets\aether-logo.png" />
   </Target>
 
 </Project>

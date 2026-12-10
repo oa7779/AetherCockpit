@@ -16,6 +16,7 @@ public sealed class AetherEvidenceStore(string root, string actor, IAetherStateP
         ? root : throw new ArgumentException("Eigener lokaler absoluter Intelligence-Ordner erforderlich.");
     private readonly object _gate = new();
     public const int MaximumRecords = 256, MaximumRecordBytes = 16 * 1024 * 1024;
+    private const int MaximumInvestigationRecords = 64;
     public void Save<T>(string kind, Guid id, T value)
     {
         ValidateKind(kind);
@@ -31,6 +32,19 @@ public sealed class AetherEvidenceStore(string root, string actor, IAetherStateP
             var path = Path.Combine(Root, kind + "-" + id.ToString("N") + ".aif");
             PlatformStore.CheckPath(path);
             var files = new DirectoryInfo(Root).GetFiles("*.aif");
+            if (kind is "investigation" or "semantic")
+            {
+                var investigations = files.Where(file =>
+                        file.Name.StartsWith(kind + "-", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(file => file.LastWriteTimeUtc).ThenBy(file => file.Name, StringComparer.Ordinal).ToArray();
+                foreach (var expired in investigations.Take(Math.Max(0, investigations.Length -
+                         (MaximumInvestigationRecords - 1))))
+                {
+                    PlatformStore.CheckPath(expired.FullName);
+                    expired.Delete();
+                }
+                files = new DirectoryInfo(Root).GetFiles("*.aif");
+            }
             if (!File.Exists(path) && files.Length >= MaximumRecords ||
                 files.Sum(f => f.Length) + cipher.Length > 128L * 1024 * 1024)
                 throw new IOException("Intelligence-Speicherbudget erreicht; bewusst archivieren, keine automatische Löschung.");
@@ -133,7 +147,7 @@ public sealed class AetherEvidenceStore(string root, string actor, IAetherStateP
     }
     private static void ValidateKind(string kind)
     {
-        if (kind is not ("knowledge" or "investigation" or "plan" or "audit" or "evaluation" or "profile" or "preferences"))
+        if (kind is not ("knowledge" or "investigation" or "semantic" or "runtime" or "plan" or "audit" or "evaluation" or "profile" or "preferences"))
             throw new ArgumentException("Nicht qualifizierte Intelligence-Speicherart.");
     }
 }
@@ -288,7 +302,7 @@ public sealed class AetherRetrievalEngine(AetherKnowledgeStore knowledge, IAethe
 
 public static class AetherPromptRegistry
 {
-    public const string Version = "24";
+    public const string Version = "26";
     private static readonly FabricProposal ProposalShape = new(1, "inventory-review", AetherToolBroker.AllowedActionIds[0], [Guid.Empty],
         ImmutableDictionary<string, JsonElement>.Empty);
     private static string AllowedActionIdsText =>
@@ -305,19 +319,21 @@ public static class AetherPromptRegistry
         "Keine Befehle, keine Rechte, keine Freigabe und keine Gedankengänge ausgeben.";
     public static string Hash => PlatformJson.TextHash(Version + "\n" + SystemInstruction);
     public static string AnswerInstruction => "Nur deutsches JSON mit summary, findings, recommendations; keine Extras/Markdown. " +
-        "summary <=240 Zeichen; 1-3 Befunde (Text <=140), je 1-3 EvidenceIds und 1-5 Claims; max. 1 lesende Empfehlung <=120. " +
-        "Claim: claimType (Identity/Measurement/Availability/Count/Status), subject, property, operator, value, unit, genau 1 EvidenceId. Nur allowedEvidenceIds; Befund-IDs sind genau die Claim-IDs. Jeden Identity-Claimwert im Befundtext nennen; keine zusätzlichen Identitätsangaben ohne Claim. Equals für Identity/Measurement/Count/Status; Availability: Equals/UnavailableCount. " +
-        "Subjects: windowsIdentity, physicalStorageSummary, volume:<drive>, eventGroup.* oder skalares Feld. Die EvidenceId muss zum Subject gehören: Windows nur aus windowsIdentity, nie aus volumeSummary oder Kernelversion. Für Windows-Claims die kanonischen Werte verwenden; im Text sind zusätzlich die bereitgestellten displayValues erlaubt. " +
-        "Storage nur aus physicalStorageSummary/volumeSummary; physische Kapazität und Volumeplatz trennen. Werte, Einheit und Dezimaltrennzeichen exakt übernehmen; keine Umrechnung. Nummern nur bei verfügbarem diskNumber; Indizes sind keine Nummern. " +
-        "Bei vorhandenen Belegen Windows, CPU, RAM, GPU und Storage berücksichtigen; verfügbare und fehlende Storagewerte unterscheiden. " +
-        "CPU- und GPU-Namen nur als Identity-Claim mit subject=cpuName beziehungsweise gpuName und property=value; " +
-        "CPU, GPU, Windows und Volumes besitzen keine manufacturer-Property. " +
-        "Ereigniszahlen nur mit zitiertem eventGroup-Beleg samt Provider und EventId; sonst weglassen. " +
-        "Hersteller/Modell/Medium nur mit passendem Beleg; fehlende Werte als Availability mit property=manufacturer/model/medium, operator=UnavailableCount, value=Zahl aus unavailableDetails.unavailable und unit=devices. Storage aggregieren, keine Einzelgeräte. " +
-        "Nur observations zitieren; repairInstruction, repairTarget, previousAnswer, schema und allowedEvidenceIds sind keine Belege. Keine unbelegten Werte/Aktionen/IDs; simulierte Belege markieren.";
+        "Summary beantwortet die Frage direkt; findings enthalten höchstens drei relevante belegte Punkte; recommendations höchstens einen sinnvollen lesenden Schritt. " +
+        "Interne Pipeline-, Validator- und Scopebegriffe nicht ausgeben. summary <=240 Zeichen; Befundtext <=140; max. 1 Empfehlung <=120. " +
+        "Jeder Befund braucht 1-3 EvidenceIds und 1-5 Claims. Claim: claimType (Identity/Measurement/Availability/Count/Status), subject, property, operator, value, unit, genau 1 EvidenceId. " +
+        "Nur IDs aus allowedEvidenceIds; Befund-IDs sind genau die Claim-IDs. Werte, Einheiten und Dezimaltrennzeichen exakt aus dem passenden Beleg übernehmen; keine Umrechnung und keine EvidenceId zwischen Feldern übertragen. " +
+        "Identity-Werte im Befundtext nennen. Equals für Identity/Measurement/Count/Status; Availability: Equals/UnavailableCount. " +
+        "Storage nur aus physicalStorageSummary/volumeSummary; physische Kapazität und Volumeplatz trennen, Geräte nur aggregieren. " +
+        "Ereignis-, Prozess- und Ursachenbehauptungen nur bei passenden expliziten Belegen. Simulierte Belege markieren. " +
+        "repairInstruction, repairTarget, previousAnswer, schema, allowedEvidenceIds und qualifiedFacts sind keine Belege; qualifiedFacts sind AETHERs berechnete Einordnung und dürfen nicht neu berechnet oder mit Rohwerten vermischt werden.";
     public static string AnswerHash => PlatformJson.TextHash(Version + "\n" + AnswerInstruction);
     public static string InstructionFor(string task, string prompt)
     {
+        if (task == AetherV2SemanticContract.Task)
+            return AetherV2SemanticContract.Instruction;
+        if (task == AetherV2LanguageRenderingContract.Task)
+            return AetherV2LanguageRenderingContract.Instruction;
         if (task == "diagnosis-report")
         {
             var evidenceIds = ReadAllowedIds(prompt, "allowedEvidenceIds");
@@ -398,7 +414,28 @@ public static class AetherPromptRegistry
             var measurementExample = FastMeasurementExample(prompt, evidenceIds, simulatedIds);
             var storageExamples = FastStorageClaimExamples(prompt, evidenceIds);
             var hardwareExamples = FastHardwareClaimExamples(prompt, evidenceIds);
-            return AnswerInstruction +
+            var kind = PromptQuestionKind(prompt);
+            var questionContract = kind switch
+            {
+                AetherAgentRegistry.UserQuestionKind.WindowsIdentity =>
+                    " Beantworte nur die ausdrücklich angefragte Windows-Identität. Nenne Produkt, Edition, Release, Build und Architektur, wenn die jeweilige Eigenschaft belegt ist; fehlende Eigenschaften als nicht verfügbar kennzeichnen. Keine Identitätsangaben in allgemeine Statusantworten übertragen.",
+                AetherAgentRegistry.UserQuestionKind.Performance =>
+                    " Beantworte Auslastung ressourcenorientiert. Verwende qualifiedFacts als vorab berechnete Werte; cpuPercent ist eine Momentaufnahme. " +
+                    "Ohne belegte Prozess- oder Storage-I/O-Daten darfst du keinen einzelnen Hauptverursacher nennen; sage dann ausdrücklich: " +
+                    "„AETHER erkennt derzeit keinen einzelnen belegten Hauptverursacher.“",
+                AetherAgentRegistry.UserQuestionKind.Memory =>
+                    " Beurteile RAM ausschließlich anhand des AETHER-RAM-Zustands in qualifiedFacts. Berechne keine Prozentwerte selbst.",
+                AetherAgentRegistry.UserQuestionKind.Storage =>
+                    " Beurteile nur belegte Volume- und Storagezustände. Storage-I/O ist ohne ausdrückliche Messwerte nicht verfügbar.",
+                AetherAgentRegistry.UserQuestionKind.Anomalies =>
+                    " Nenne nur qualifizierte Abweichungen. Fehlende Daten bedeuten nicht, dass keine Auffälligkeit existiert.",
+                AetherAgentRegistry.UserQuestionKind.ActionNeeded =>
+                    " Leite Handlungsbedarf nur aus qualifizierten Zuständen und offenen Guardian-Fällen ab; keine allgemeine Wartungsempfehlung.",
+                AetherAgentRegistry.UserQuestionKind.SystemStatus =>
+                    " Gib eine kurze interpretierte Gesamtbewertung statt einer Inventarliste. Fehlende Messbereiche als nicht verfügbar kennzeichnen.",
+                _ => ""
+            };
+            return AnswerInstruction + questionContract +
                 "\nVerwende ausschließlich IDs aus dem Kontextfeld allowedEvidenceIds unverändert in findings[].evidence; bei leerer Liste muss findings leer sein." +
                 "\nGültiges Minimalbeispiel mit IDs dieser Anfrage:\n" +
                 JsonSerializer.Serialize(answerExample, FabricJson.Options) +
@@ -410,6 +447,12 @@ public static class AetherPromptRegistry
                 (hardwareExamples.IsEmpty ? "" : "\nCPU-/GPU-Identitätsclaims aus denselben Belegen; den Wert im Befundtext nennen:\n" +
                     string.Join("\n", hardwareExamples.Select(claim => JsonSerializer.Serialize(claim, FabricJson.Options))));
         }
+        if (task == "guardian-summary")
+            return "Du bist AETHERs lokaler Guardian-Zusammenfassungsdienst. Antworte ausschließlich mit genau einem JSON-Objekt. " +
+                "Felder: schema=1, status=recovered oder needs-action, summary. Verwende ausschließlich die bereitgestellten " +
+                "Fall-, Maßnahme- und Wirkungsdaten. Keine neue Ursache, keine Zahlen, IDs, PIDs, Ports, Digestwerte, Endpunkte, " +
+                "PowerShell, Befehle oder weitere Maßnahmen. Bei State=AutomaticallyResolved und ActionSucceeded=true ist status=recovered. " +
+                "Bei Zustimmung oder fehlender Wirkung ist status=needs-action. Formuliere summary in zwei kurzen deutschen Sätzen.";
         var targets = ProposalTargets(task, prompt);
         var example = new FabricProposal(1, task, AetherToolBroker.AllowedActionIds[0], targets,
             ImmutableDictionary<string, JsonElement>.Empty);
@@ -417,15 +460,48 @@ public static class AetherPromptRegistry
             JsonSerializer.Serialize(example, FabricJson.Options) +
             "\nÜbernimm alle Werte und GUIDs unverändert.";
     }
+
+    private static AetherAgentRegistry.UserQuestionKind PromptQuestionKind(string prompt)
+    {
+        using var document = JsonDocument.Parse(prompt);
+        return document.RootElement.TryGetProperty("questionType", out var type) &&
+            type.ValueKind == JsonValueKind.String &&
+            Enum.TryParse<AetherAgentRegistry.UserQuestionKind>(type.GetString(), out var kind) &&
+            Enum.IsDefined(kind)
+                ? kind
+                : AetherAgentRegistry.ClassifyUserQuestion(document.RootElement.TryGetProperty("input", out var input) &&
+                    input.ValueKind == JsonValueKind.String ? input.GetString() ?? "" : "");
+    }
     internal static object OllamaFormatFor(string task, string prompt) => task switch
     {
+        AetherV2SemanticContract.Task => AetherV2SemanticContract.Schema,
+        AetherV2LanguageRenderingContract.Task => AetherV2LanguageRenderingContract.Schema,
         "diagnosis-report" => CreateDiagnosisSchema(prompt),
         "assistant-report" => CreateFastAssistantSchema(prompt),
+        "guardian-summary" => JsonNode.Parse("""
+            {
+              "type": "object",
+              "properties": {
+                "schema": { "type": "integer", "const": 1 },
+                "status": { "type": "string", "enum": ["recovered", "needs-action"] },
+                "summary": { "type": "string", "minLength": 30, "maxLength": 420 }
+              },
+              "required": ["schema", "status", "summary"],
+              "additionalProperties": false
+            }
+            """)!,
         _ => CreateProposalSchema(task, prompt)
     };
 
     public static string HashFor(string task, string prompt)
     {
+        if (task == AetherV2SemanticContract.Task)
+            return AetherV2SemanticContract.HashFor(prompt);
+        if (task == AetherV2LanguageRenderingContract.Task)
+            return AetherV2LanguageRenderingContract.HashFor(prompt);
+        if (task == "guardian-summary")
+            return PlatformJson.TextHash(Version + "\n" + InstructionFor(task, prompt) + "\n" +
+                JsonSerializer.Serialize(OllamaFormatFor(task, prompt), FabricJson.Options));
         if (task is not ("assistant-report" or "diagnosis-report")) return HashFor(task);
         var instruction = InstructionFor(task, prompt);
         var schema = task == "diagnosis-report" ? CreateDiagnosisSchema(prompt) : CreateFastAssistantSchema(prompt);
@@ -1343,29 +1419,59 @@ public sealed class AetherContextManager
         };
     }
 
-    // Question-focused scope reduction, analogous to FocusedEventGroup for diagnoses: areas named
-    // in the question are kept together with the canonical Windows identity; without a named focus
-    // the full FastAssistant scope stays unchanged.
     internal static ImmutableArray<FabricEvidence> FocusFastAssistantScope(string input,
-        ImmutableArray<FabricEvidence> visibleEvidence)
+        ImmutableArray<FabricEvidence> visibleEvidence, ImmutableArray<FabricEvidence>? allEvidence = null)
     {
-        var groups = new (string Pattern, string[] Fields)[]
+        var kind = AetherAgentRegistry.ClassifyUserQuestion(input);
+        string[] fields = kind switch
         {
-            (@"(?i)\b(?:cpu|prozessor\w*)\b", ["cpuName", "cpuCores", "logicalProcessors"]),
-            (@"(?i)\b(?:gpu|grafikkarte\w*|grafikspeicher|vram)\b",
-                ["gpuName", "gpuVramTotalBytes", "gpuVramAvailableBytes"]),
-            (@"(?i)\b(?:ram|arbeitsspeicher)\b", ["memoryTotalBytes", "memoryAvailableBytes"]),
-            (@"(?i)\b(?:datenträger\w*|storage|speicherplatz|volume\w*|laufwerk\w*|kapazität\w*|gesamtkapazität)\b",
-                ["physicalStorageSummary", "volumeSummary"])
+            AetherAgentRegistry.UserQuestionKind.WindowsIdentity =>
+                ["windowsIdentity", "operatingSystemProductName", "operatingSystem", "operatingSystemEdition",
+                    "operatingSystemVersion", "operatingSystemBuild", "architecture"],
+            AetherAgentRegistry.UserQuestionKind.SystemStatus =>
+                ["windowsIdentity", "cpuName", "cpuCores", "cpuPercent", "memoryTotalBytes", "memoryAvailableBytes",
+                    "gpuName", "gpuVramTotalBytes", "gpuVramAvailableBytes", "physicalStorageSummary", "volumeSummary",
+                    "volumeCapacityBytes", "volumeFreeBytes", "volumeUsedBytes", "volumeFreePercent",
+                    "windowsEventObservation",
+                    "guardianCaseSummary", "guardianOpenCases", "guardianRecentActions"],
+            AetherAgentRegistry.UserQuestionKind.Performance =>
+                ["cpuPercent", "memoryTotalBytes", "memoryAvailableBytes",
+                    "gpuVramTotalBytes", "gpuVramAvailableBytes", "volumeCapacityBytes",
+                    "volumeFreeBytes", "volumeUsedBytes", "guardianCaseSummary", "guardianOpenCases"],
+            AetherAgentRegistry.UserQuestionKind.Memory =>
+                ["memoryTotalBytes", "memoryAvailableBytes"],
+            AetherAgentRegistry.UserQuestionKind.Storage =>
+                ["physicalStorageSummary", "volumeSummary", "volumeCapacityBytes",
+                    "volumeFreeBytes", "volumeUsedBytes", "volumeFreePercent", "physicalStorageStatus"],
+            AetherAgentRegistry.UserQuestionKind.Guardian =>
+                ["guardianCaseSummary", "guardianOpenCases", "guardianRecentActions", "guardianEvidence.0"],
+            AetherAgentRegistry.UserQuestionKind.Network =>
+                ["activeNetworkAdapters", "networkQuality"],
+            AetherAgentRegistry.UserQuestionKind.Anomalies =>
+                ["cpuPercent", "memoryTotalBytes", "memoryAvailableBytes", "windowsEventObservation", "volumeCapacityBytes",
+                    "volumeFreeBytes", "volumeUsedBytes", "guardianCaseSummary",
+                    "guardianOpenCases", "guardianRecentActions"],
+            AetherAgentRegistry.UserQuestionKind.ActionNeeded =>
+                ["cpuPercent", "memoryTotalBytes", "memoryAvailableBytes", "gpuVramTotalBytes",
+                    "gpuVramAvailableBytes", "windowsEventObservation",
+                    "volumeCapacityBytes", "volumeFreeBytes", "volumeUsedBytes",
+                    "guardianCaseSummary", "guardianOpenCases", "guardianRecentActions"],
+            _ => ["cpuPercent", "memoryTotalBytes", "memoryAvailableBytes", "activeNetworkAdapters"]
         };
-        var focusedFields = groups
-            .Where(group => Regex.IsMatch(input, group.Pattern, RegexOptions.CultureInvariant,
-                TimeSpan.FromMilliseconds(100)))
-            .SelectMany(group => group.Fields).ToHashSet(StringComparer.Ordinal);
-        if (focusedFields.Count == 0) return visibleEvidence;
-        focusedFields.Add("windowsIdentity");
-        var focused = visibleEvidence.Where(item => focusedFields.Contains(item.Field)).ToImmutableArray();
-        return focused.IsEmpty ? visibleEvidence : focused;
+        if (Regex.IsMatch(input, @"(?i)\b(?:namen?\s+von\s+cpu|cpu\s+und\s+(?:grafik|gpu)|grafikkarte\w*)\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+            fields = ["windowsIdentity", "cpuName", "cpuCores", "gpuName"];
+        else if ((kind is AetherAgentRegistry.UserQuestionKind.SystemStatus or AetherAgentRegistry.UserQuestionKind.Storage) &&
+            Regex.IsMatch(input, @"(?i)\b(?:datenträger\w*|physical\s+drive|gesamtkapazität|laufwerk\w*)\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+            fields = ["windowsIdentity", "physicalStorageSummary", "volumeSummary",
+                "volumeCapacityBytes", "volumeFreeBytes", "volumeUsedBytes", "volumeFreePercent"];
+        var source = allEvidence ?? visibleEvidence;
+        var focused = source.Where(item => (fields.Contains(item.Field) ||
+                kind == AetherAgentRegistry.UserQuestionKind.Guardian &&
+                    item.Field.StartsWith("guardianEvidence.", StringComparison.Ordinal)) &&
+            AetherAnswerValidator.IsCurrentEvidence(item, DateTimeOffset.UtcNow)).ToImmutableArray();
+        return focused;
     }
 
     internal static ImmutableArray<FabricEvidence> FastAssistantEvidenceScope(
@@ -1405,46 +1511,21 @@ public sealed class AetherContextManager
                 "cpuName", "cpuCores", "logicalProcessors",
                 "memoryTotalBytes", "memoryAvailableBytes",
                 "gpuName", "gpuVramTotalBytes", "gpuVramAvailableBytes",
-                "physicalStorageSummary", "volumeSummary"
+                "physicalStorageSummary", "volumeSummary", "windowsEventObservation"
             })
                 Add(Find(target, field));
 
             var cpu = Find(target, "cpuPercent");
-            if (TryReadNumber(cpu, out var cpuPercent) && cpuPercent >= 80)
+            if (decimal.TryParse(cpu?.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var cpuPercent) &&
+                cpuPercent >= 80)
                 Add(cpu);
-
-            var errors = Find(target, "systemErrors24h");
-            var repetitions = Find(target, "maximumEventRepetitions24h");
-            if ((TryReadNumber(errors, out var errorCount) && errorCount > 1) ||
-                (TryReadNumber(repetitions, out var repetitionCount) && repetitionCount > 1))
-            {
-                var group = current.FirstOrDefault(item => item.TargetId == target &&
-                    item.Field == "eventGroup.0" && IsValidEventGroup(item));
-                if (group is not null)
-                {
-                    if (TryReadNumber(errors, out errorCount) && errorCount > 1) Add(errors);
-                    if (TryReadNumber(repetitions, out repetitionCount) && repetitionCount > 1) Add(repetitions);
-                    Add(group);
-                }
-            }
+            foreach (var guardian in current.Where(item => item.TargetId == target &&
+                         (item.Field == "guardianCaseSummary" ||
+                          item.Field.StartsWith("guardianEvidence.", StringComparison.Ordinal)))
+                         .OrderBy(item => item.Field, StringComparer.Ordinal))
+                Add(guardian);
         }
         return selected.ToImmutable();
-
-        static bool TryReadNumber(FabricEvidence? item, out decimal value) =>
-            decimal.TryParse(item?.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out value);
-
-        static bool IsValidEventGroup(FabricEvidence item)
-        {
-            try
-            {
-                _ = AetherToolBroker.ValidateEventGroup(item.Value!);
-                return true;
-            }
-            catch (InvalidDataException)
-            {
-                return false;
-            }
-        }
     }
 
     internal static ImmutableArray<FabricEvidence> WithCanonicalWindowsIdentity(
@@ -1533,18 +1614,30 @@ public sealed class AetherContextManager
     }
 
     internal string BuildFastAssistant(string input, ImmutableArray<Guid> targets,
-        ImmutableArray<FabricEvidence> sourceEvidence, ImmutableArray<FabricEvidence> compactEvidence)
+        ImmutableArray<FabricEvidence> sourceEvidence, ImmutableArray<FabricEvidence> compactEvidence,
+        AetherAgentRegistry.UserQuestionKind? questionKind = null)
     {
         AetherSafetyClassifier.RequireNoSecrets(input);
         var safeInput = AetherSafetyClassifier.Inspect(input).IsEmpty
             ? input
             : "Nicht entscheidbar; manuelle Prüfung erforderlich.";
         var now = DateTimeOffset.UtcNow;
+        var qualifiedFacts = BuildQualifiedFacts(input, sourceEvidence, now);
+        var limitations = FastAssistantLimitations(input, compactEvidence);
         var context = JsonSerializer.Serialize(new
         {
             schema = 1,
             input = safeInput,
+            questionType = (questionKind ?? AetherAgentRegistry.ClassifyUserQuestion(input)).ToString(),
             allowedEvidenceIds = AetherAnswerValidator.AllowedEvidenceIds(compactEvidence, now),
+            qualifiedFacts,
+            limitations,
+            responseContract = new
+            {
+                requiredFacts = qualifiedFacts.Where(fact => fact.Relevance == "Mandatory"),
+                requiredLimitations = limitations,
+                rule = "Alle requiredFacts und requiredLimitations müssen in findings sichtbar sein; fehlende oder widersprüchliche Abdeckung wird abgelehnt."
+            },
             observations = compactEvidence.Select(item => new
             {
                 item.Id,
@@ -1580,6 +1673,209 @@ public sealed class AetherContextManager
         if (context.Length > 24000)
             throw new InvalidDataException("FastAssistant-Kontextbudget überschritten; weniger Belege auswählen.");
         return context;
+    }
+
+    internal sealed record QualifiedFact(string Category, string Name, string Value, string State,
+        DateTimeOffset MeasuredAt, ImmutableArray<Guid> EvidenceIds, string Contract,
+        string Relevance = "Supporting");
+
+    internal static ImmutableArray<QualifiedFact> BuildQualifiedFacts(string input,
+        ImmutableArray<FabricEvidence> evidence, DateTimeOffset now)
+    {
+        var kind = AetherAgentRegistry.ClassifyUserQuestion(input);
+        var current = evidence.Where(item => AetherAnswerValidator.IsCurrentEvidence(item, now))
+            .GroupBy(item => (item.TargetId, item.Field))
+            .ToDictionary(group => group.Key, group => group.OrderByDescending(item => item.Metadata.Timestamp).First());
+        var result = ImmutableArray.CreateBuilder<QualifiedFact>();
+
+        FabricEvidence? Find(Guid target, string field) =>
+            current.TryGetValue((target, field), out var item) ? item : null;
+
+        foreach (var target in current.Keys.Select(key => key.TargetId).Distinct().Order())
+        {
+            long? Number(string field) => long.TryParse(Find(target, field)?.Value,
+                NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
+            void Add(string category, string name, string value, string state,
+                IEnumerable<FabricEvidence> inputs, string contract, string? relevance = null)
+            {
+                var sources = inputs.DistinctBy(item => item.Id).ToArray();
+                if (sources.Length == 0) return;
+                relevance ??= state is "erhöht" or "kritisch" or "Aufmerksamkeit erforderlich" or
+                    "beobachten" or "unentscheidbar" ? "Mandatory" : "Supporting";
+                result.Add(new(category, name, value, state, sources.Max(item => item.Metadata.Timestamp),
+                    sources.Select(item => item.Id).Order().ToImmutableArray(), contract, relevance));
+            }
+
+            var total = Number("memoryTotalBytes");
+            var available = Number("memoryAvailableBytes");
+            if ((kind is AetherAgentRegistry.UserQuestionKind.Memory or
+                AetherAgentRegistry.UserQuestionKind.Performance or
+                AetherAgentRegistry.UserQuestionKind.SystemStatus or
+                AetherAgentRegistry.UserQuestionKind.Anomalies or
+                AetherAgentRegistry.UserQuestionKind.ActionNeeded) &&
+                total is > 0 && available is >= 0 && available <= total &&
+                Find(target, "memoryTotalBytes") is { } totalEvidence &&
+                Find(target, "memoryAvailableBytes") is { } availableEvidence)
+            {
+                var used = total.Value - available.Value;
+                var availablePercent = 100m * available.Value / total.Value;
+                var usedPercent = 100m - availablePercent;
+                var state = availablePercent < 15m ? "erhöht" : "normal";
+                var contract = "AETHER-RAM: verfügbar unter 15 Prozent = erhöht; sonst normal. Prozent deterministisch aus total und available.";
+                var sources = new[] { totalEvidence, availableEvidence };
+                Add("RAM", "gesamt", FormatBytes(total.Value), state, [totalEvidence],
+                    "Direkt gemessener Gesamtspeicher; keine Schwellenbewertung.");
+                Add("RAM", "verfügbar", FormatBytes(available.Value), state, [availableEvidence],
+                    "Direkt gemessener verfügbarer Speicher; keine Schwellenbewertung.");
+                Add("RAM", "belegt", FormatBytes(used), state, sources, contract);
+                Add("RAM", "verfügbarProzent", availablePercent.ToString("0.0", CultureInfo.InvariantCulture) + "%",
+                    state, sources, contract,
+                    kind == AetherAgentRegistry.UserQuestionKind.Performance ? "Mandatory" : null);
+                Add("RAM", "belegtProzent", usedPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%",
+                    state, sources, contract);
+                Add("RAM", "Zustand", state, state, sources, contract);
+            }
+
+            if ((kind is AetherAgentRegistry.UserQuestionKind.Performance or
+                AetherAgentRegistry.UserQuestionKind.SystemStatus or
+                AetherAgentRegistry.UserQuestionKind.Anomalies or
+                AetherAgentRegistry.UserQuestionKind.ActionNeeded) &&
+                Find(target, "cpuPercent") is { } cpu &&
+                decimal.TryParse(cpu.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var cpuPercent) &&
+                cpuPercent is >= 0 and <= 100)
+            {
+                var state = cpuPercent >= 80m ? "erhöht" : "normal";
+                Add("CPU", "momentan", cpuPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%", state,
+                    [cpu], "AETHER-CPU: ab 80 Prozent = erhöht; Einzelmessung, keine Aussage über Dauer oder Ursache.",
+                    kind == AetherAgentRegistry.UserQuestionKind.Performance ? "Mandatory" : null);
+            }
+
+            if (kind is AetherAgentRegistry.UserQuestionKind.Anomalies or
+                AetherAgentRegistry.UserQuestionKind.SystemStatus or
+                AetherAgentRegistry.UserQuestionKind.ActionNeeded)
+            {
+                if (Find(target, "windowsEventObservation") is { } eventEvidence)
+                {
+                    var observation = AetherToolBroker.ValidateWindowsEventObservation(eventEvidence.Value!);
+                    Add("Windows", "Ereignisbeobachtung",
+                        AetherToolBroker.DescribeWindowsEventObservation(observation), observation.State,
+                        [eventEvidence],
+                        "Level-1/2-Ereignisbeobachtung im Systemkanal; Abfragegrenze und Untergrenze explizit; keine aktive Auswirkung ableiten.",
+                        "Mandatory");
+                }
+                if (Find(target, "guardianOpenCases") is { } openCases &&
+                    long.TryParse(openCases.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var openCount))
+                    Add("Guardian", "offeneFälle", openCount.ToString(CultureInfo.InvariantCulture),
+                        openCount > 0 ? "Aufmerksamkeit erforderlich" : "normal", [openCases],
+                        "Direkter aktueller Guardian-Fallzähler; kein Erfolgs- oder Wirkungsnachweis.");
+            }
+
+            var capacity = Number("volumeCapacityBytes");
+            var free = Number("volumeFreeBytes");
+            if ((kind is AetherAgentRegistry.UserQuestionKind.Storage or
+                AetherAgentRegistry.UserQuestionKind.SystemStatus or
+                AetherAgentRegistry.UserQuestionKind.Anomalies or
+                AetherAgentRegistry.UserQuestionKind.ActionNeeded) &&
+                capacity is > 0 && free is >= 0 && free <= capacity &&
+                Find(target, "volumeCapacityBytes") is { } capacityEvidence &&
+                Find(target, "volumeFreeBytes") is { } freeEvidence)
+            {
+                var used = capacity.Value - free.Value;
+                var freePercent = 100m * free.Value / capacity.Value;
+                var state = free.Value < 20L * 1024 * 1024 * 1024 ? "erhöht" : "normal";
+                var contract = "AETHER-Storage: unter 20 GiB frei = erhöht; sonst normal. Bezieht sich nur auf das Systemvolume.";
+                var sources = new[] { capacityEvidence, freeEvidence };
+                Add("Storage", "Kapazität", FormatBytes(capacity.Value), state, [capacityEvidence],
+                    "Direkt gemessene Kapazität des Systemvolumes.");
+                Add("Storage", "frei", FormatBytes(free.Value), state, [freeEvidence], contract,
+                    kind == AetherAgentRegistry.UserQuestionKind.Performance ? "Mandatory" : null);
+                Add("Storage", "belegt", FormatBytes(used), state, sources, contract);
+                Add("Storage", "freiProzent", freePercent.ToString("0.0", CultureInfo.InvariantCulture) + "%",
+                    state, sources, contract,
+                    kind == AetherAgentRegistry.UserQuestionKind.Performance ? "Mandatory" : null);
+                Add("Storage", "Zustand", state, state, sources, contract);
+            }
+
+            var vramTotal = Number("gpuVramTotalBytes");
+            var vramAvailable = Number("gpuVramAvailableBytes");
+            if ((kind is AetherAgentRegistry.UserQuestionKind.Performance or
+                AetherAgentRegistry.UserQuestionKind.SystemStatus) &&
+                vramTotal is > 0 && vramAvailable is >= 0 && vramAvailable <= vramTotal &&
+                Find(target, "gpuVramTotalBytes") is { } vramTotalEvidence &&
+                Find(target, "gpuVramAvailableBytes") is { } vramAvailableEvidence)
+            {
+                var usedPercent = 100m * (vramTotal.Value - vramAvailable.Value) / vramTotal.Value;
+                Add("GPU", "Grafikspeicherbelegung", usedPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%",
+                    "nicht klassifiziert", [vramTotalEvidence, vramAvailableEvidence],
+                    "AETHER berechnet den Anteil aus total und available; kein qualifizierter GPU-Schwellenwert.");
+            }
+
+            if (kind == AetherAgentRegistry.UserQuestionKind.Guardian)
+            {
+                if (Find(target, "guardianRecentActions") is { } actions &&
+                    long.TryParse(actions.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var actionCount))
+                    Add("Guardian", "jüngsteAktionen", actionCount.ToString(CultureInfo.InvariantCulture),
+                        "nicht klassifiziert", [actions],
+                        "Direkter Guardian-Aktionszähler; bestätigt keine Wirkung.");
+            }
+        }
+        var facts = result.ToImmutable();
+        if (kind != AetherAgentRegistry.UserQuestionKind.Anomalies) return facts;
+        var deviations = facts.Where(fact => fact.State is "erhöht" or "Aufmerksamkeit erforderlich" or
+            "beobachten" or "unentscheidbar").ToArray();
+        var mandatoryFacts = facts.Where(fact => fact.Relevance == "Mandatory").ToArray();
+        if (deviations.Length > 0)
+            return deviations.Concat(mandatoryFacts.Where(mandatory => !deviations.Contains(mandatory)))
+                .ToImmutableArray();
+        var coverage = evidence.Where(item => AetherAnswerValidator.IsCurrentEvidence(item, now) &&
+                item.Field is "cpuPercent" or "memoryTotalBytes" or "memoryAvailableBytes" or
+                    "volumeFreeBytes" or "windowsEventObservation" or "guardianOpenCases")
+            .Select(item => item.Id).Distinct().Order().ToImmutableArray();
+        if (coverage.IsEmpty) return mandatoryFacts.ToImmutableArray();
+        var noDeviation = new QualifiedFact("System", "Abweichungen",
+            "Keine Schwellenabweichung in den verfügbaren Messbereichen.",
+            "keine erkannte Abweichung", evidence.Where(item => coverage.Contains(item.Id))
+                .Max(item => item.Metadata.Timestamp), coverage,
+            "AETHER hat ausschließlich vorhandene Momentaufnahmen und qualifizierte Schwellen geprüft; nicht gemessene Bereiche bleiben offen.");
+        return [.. mandatoryFacts, noDeviation];
+    }
+
+    internal static string[] FastAssistantLimitations(string input, ImmutableArray<FabricEvidence> evidence)
+    {
+        var fields = evidence.Select(item => item.Field).ToHashSet(StringComparer.Ordinal);
+        var missing = new List<string>();
+        var kind = AetherAgentRegistry.ClassifyUserQuestion(input);
+        if ((kind is AetherAgentRegistry.UserQuestionKind.SystemStatus or
+                AetherAgentRegistry.UserQuestionKind.Anomalies or
+                AetherAgentRegistry.UserQuestionKind.ActionNeeded) &&
+            !fields.Contains("windowsEventObservation"))
+            missing.Add("Windows-Ereignisbeobachtung ist in diesem Snapshot nicht verfügbar; daraus darf kein unauffälliger Befund abgeleitet werden.");
+        if (kind != AetherAgentRegistry.UserQuestionKind.Performance)
+            return [.. missing];
+        if (!fields.Contains("cpuPercent"))
+            missing.Add("CPU-Auslastung ist nicht aktuell gemessen.");
+        if (!fields.Contains("memoryTotalBytes") || !fields.Contains("memoryAvailableBytes"))
+            missing.Add("RAM-Gesamtspeicher oder verfügbarer RAM ist nicht vollständig gemessen.");
+        if (!fields.Contains("volumeCapacityBytes") || !fields.Contains("volumeFreeBytes"))
+            missing.Add("Freier Speicher des Systemvolumes ist nicht vollständig gemessen.");
+        if (!fields.Any(field => field.StartsWith("process.", StringComparison.Ordinal) ||
+                                 field is "processCount" or "topCpuProcesses"))
+            missing.Add("Keine aktuellen Einzelprozess-Verbraucher im Snapshot.");
+        if (!fields.Any(field => field is "storageReadBytesPerSecond" or "storageWriteBytesPerSecond" or
+                                 "diskIoBytesPerSecond"))
+            missing.Add("Storage-I/O ist nicht gemessen.");
+        if (!fields.Contains("cpuTrend") && !fields.Contains("cpuDuration"))
+            missing.Add("CPU-Trend und Dauer sind nicht verfügbar; CPU-Wert ist eine Momentaufnahme.");
+        return [.. missing];
+    }
+
+    private static string FormatBytes(long value)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double number = value;
+        var unit = 0;
+        while (number >= 1024 && unit < units.Length - 1) { number /= 1024; unit++; }
+        return $"{number.ToString("0.0", CultureInfo.GetCultureInfo("de-DE"))} {units[unit]}";
     }
 
     private static object WindowsIdentityPromptValue(FabricEvidence evidence,

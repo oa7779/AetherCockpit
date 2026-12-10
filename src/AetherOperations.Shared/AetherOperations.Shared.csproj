@@ -5,6 +5,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="SystemCockpit" />
     <InternalsVisibleTo Include="SystemCockpit.Tests" />
+    <InternalsVisibleTo Include="AetherMaintenanceHost" />
+    <InternalsVisibleTo Include="AetherMaintenanceService" />
+    <InternalsVisibleTo Include="AetherMaintenanceService.Core" />
   </ItemGroup>
 </Project>

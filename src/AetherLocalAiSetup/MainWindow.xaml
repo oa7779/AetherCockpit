@@ -131,7 +131,7 @@
                             <DropShadowEffect Color="#DC46E8" BlurRadius="8" ShadowDepth="1" Opacity="0.65"/>
                         </TextBlock.Effect>
                     </TextBlock>
-                    <TextBlock Text="Local AI Setup" FontSize="19" FontWeight="SemiBold" Margin="0,2,0,2"/>
+                    <TextBlock Text="Local Model Manager" FontSize="19" FontWeight="SemiBold" Margin="0,2,0,2"/>
                     <TextBlock x:Name="VersionText" Text="AETHER 0.7.0 Beta 55"
                                Foreground="{StaticResource Muted}" FontSize="11" FontFamily="Consolas"/>
                 </StackPanel>
@@ -147,10 +147,10 @@
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled" Padding="22,18,22,12">
                 <StackPanel>
-                    <TextBlock Text="Kontrollierte lokale Einrichtung"
+                    <TextBlock x:Name="PageHeading" Text="Zentrale lokale Modellverwaltung"
                                Foreground="{StaticResource Magenta}" FontFamily="Consolas"
                                FontSize="12" FontWeight="Bold"/>
-                    <TextBlock Text="Modellfreigabe erfolgt erst nach bestätigter Lizenz, geprüften Modelldaten und passender Hardware."
+                    <TextBlock x:Name="PageIntroduction" Text="Ein Modell wird nur nach ausdrücklicher Auswahl, bestätigter Lizenz, geprüften Modelldaten und passender Hardware eingerichtet."
                                Foreground="{StaticResource Muted}" Margin="0,5,0,14"/>
 
                     <Border x:Name="ResultPanel" Style="{StaticResource Card}">
@@ -163,22 +163,29 @@
                             <StackPanel Grid.Column="1" Margin="14,0,0,0">
                                 <TextBlock x:Name="CapabilityLabel" Text="System wird geprüft" FontSize="20"
                                            FontWeight="SemiBold" Foreground="{StaticResource Cyan}"/>
+                                <TextBlock x:Name="HardwareTierLabel" Text="Hardware-Tier wird geprüft"
+                                           Foreground="{StaticResource Muted}" Margin="0,5,0,0"/>
                                 <TextBlock x:Name="CapabilityDetails" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
+                                <TextBlock x:Name="AssessmentPlan" Foreground="{StaticResource Muted}"
+                                           Margin="0,8,0,0" Visibility="Collapsed"/>
                             </StackPanel>
                         </Grid>
                     </Border>
 
-                    <Border Style="{StaticResource Card}">
+                    <Border x:Name="ModelSelectionPanel" Style="{StaticResource Card}">
                         <StackPanel>
-                            <TextBlock Text="PHI 4 MINI · QUALIFIZIERTER PFAD" Foreground="{StaticResource Cyan}"
+                            <TextBlock Text="MODELLKATALOG · AUSWAHL UND FREIGABE" Foreground="{StaticResource Cyan}"
                                        FontFamily="Consolas" FontSize="12" FontWeight="Bold"/>
-                            <TextBlock Text="phi4-mini:3.8b wird nur nach Lizenzbestätigung und Prüfung der vorhandenen Modelldaten freigegeben."
+                            <TextBlock Text="Nur qualifizierte, ausdrücklich für AETHER freigegebene Modelle können eingerichtet werden."
                                        Foreground="{StaticResource Muted}" Margin="0,7,0,0"/>
+                            <ComboBox x:Name="ModelChoice" SelectionChanged="ModelChoice_OnSelectionChanged"
+                                      DisplayMemberPath="Text" SelectedValuePath="ModelId"
+                                      Margin="0,8,0,0" AutomationProperties.Name="AETHER-Modell auswählen"/>
                             <TextBlock Margin="0,8,0,0">
                                 <Hyperlink x:Name="LicenseLink"
-                                           NavigateUri="https://huggingface.co/microsoft/Phi-4-mini-instruct/blob/main/LICENSE"
+                                           NavigateUri="https://example.invalid/"
                                            RequestNavigate="LicenseLink_OnRequestNavigate">
-                                    MIT-Lizenztext bei Microsoft anzeigen
+                                    Lizenztext öffnen
                                 </Hyperlink>
                             </TextBlock>
                             <CheckBox x:Name="LicenseAccepted" Content="Ich habe die Modelllizenz gelesen und stimme ihr zu."
@@ -222,7 +229,8 @@
                         <StackPanel>
                             <TextBlock Text="AETHER Intelligence ist bereit"
                                        Foreground="{StaticResource Success}" FontSize="17" FontWeight="SemiBold"/>
-                            <TextBlock Text="Phi 4 Mini wurde für die lokale Verwendung durch AETHER eingerichtet und geprüft."
+                            <TextBlock x:Name="SuccessDetails"
+                                       Text="Das ausgewählte Modell wurde für die lokale Verwendung durch AETHER eingerichtet und geprüft."
                                        Foreground="#BDEFD2" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Border>
@@ -236,7 +244,7 @@
                                  Background="#18263A" BorderThickness="0"/>
                     <TextBlock x:Name="ProgressStatus" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
                     <DockPanel Margin="0,14,0,0" LastChildFill="False">
-                        <Button x:Name="SetupButton" Content="Lokale KI einrichten" Width="190"
+                        <Button x:Name="SetupButton" Content="Einrichten" Width="190"
                                 IsEnabled="False" Click="SetupButton_OnClick"/>
                         <Button Content="Schließen" Width="100" Margin="12,0,0,0"
                                 DockPanel.Dock="Right" Click="CloseButton_OnClick"/>

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "ast-hr-hub",
+  "displayName": "AST HR Hub",
+  "kind": "http-service",
+  "url": "http://127.0.0.1:5044",
+  "healthPaths": [
+    "/healthz",
+    "/health",
+    "/api/health",
+    "/"
+  ],
+  "expectedStatus": [
+    200,
+    302
+  ],
+  "monitorIntervalSeconds": 30,
+  "severityOnFailure": "warning",
+  "owner": "Personalmanagement",
+  "enabled": true
+}

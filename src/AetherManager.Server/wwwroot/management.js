@@ -1,6 +1,6 @@
 "use strict";
 const el = id => document.getElementById(id);
-let session = null, selected = null, actions = [], statuses = [], selectedUpdate = null, fleet = null, page = 0, visible = [], busy = false, expiryTimer, authEpoch = 0;
+let session = null, selected = null, actions = [], statuses = [], fleet = null, page = 0, visible = [], busy = false, expiryTimer, authEpoch = 0;
 const pendingRequests = new Set();
 const isAdmin = () => session?.account.role === "Administrator";
 const canDiagnose = () => isAdmin() || session?.account.role === "Operator";
@@ -34,7 +34,7 @@ function handle(fn) { return async () => { try { await fn(); } catch (error) { s
 function clearSession() {
     authEpoch++;
     for (const controller of pendingRequests) controller.abort();
-    session = null; selected = null; selectedUpdate = null; fleet = null; visible = []; statuses = []; actions = [];
+    session = null; selected = null; fleet = null; visible = []; statuses = []; actions = [];
     clearTimeout(expiryTimer); stopAnimation();
     el("workspace").hidden = true; el("login").hidden = false; el("password").value = "";
     for (const id of ["output", "update-eula", "audit", "users", "sessions", "devices", "device-detail", "server", "jobs", "reports", "cloud-devices", "cloud-deployments"]) el(id).replaceChildren();
@@ -69,7 +69,6 @@ async function details() {
     el("revoke").disabled = !isAdmin() || selected.state === "revoked";
     el("policy").disabled = !isAdmin() || selected.state !== "approved";
     el("changes").checked = live?.policy.allowChanges ?? false;
-    el("auto").checked = live?.policy.allowAutoRepair ?? false;
     el("queue").disabled = !canDiagnose() || selected.state !== "approved";
     const [jobs, reports] = await Promise.all([api("admin/management/jobs?deviceId=" + selected.id),
         api("admin/reports?deviceId=" + selected.id + "&limit=20")]);
@@ -122,22 +121,9 @@ function renderUpdates(job) {
     const plan = JSON.parse(job.output);
     el("updates").replaceChildren(); el("update-eula").textContent = ""; el("update-plan").hidden = false;
     for (const offer of plan.updates) button(`${offer.title} · ${offer.type} · Revision ${offer.revision}`, async () => {
-        selectedUpdate = { deviceId: job.deviceId, sourceJobId: job.id, offer };
-        el("update-eula").textContent = `${offer.title}\n${offer.updateId} · Revision ${offer.revision}\n\n${offer.eulaText}`;
-        el("install-update").disabled = !isAdmin();
+        el("update-eula").textContent = `${offer.title}\n${offer.updateId} · Revision ${offer.revision}\n\n${offer.eulaText}\n\nInstallation muss lokal auf dem Gerät bestätigt werden.`;
     }, el("updates"));
 }
-el("install-update").onclick = handle(async () => {
-    if (!selectedUpdate || !selected || selected.id !== selectedUpdate.deviceId) throw new Error("Gerät und Updateangebot erneut auswählen.");
-    const { offer, sourceJobId } = selectedUpdate;
-    if (!confirm(`${selected.machineName}\n${offer.title}\nDie angezeigte Lizenz akzeptieren und genau dieses Update herunterladen und installieren? Bei Treibern Hardware und Wartungsfenster prüfen. Kein automatischer Neustart.`)) return;
-    await api("admin/management/devices/" + selected.id + "/jobs", "POST", {
-        actionId: "windows-update-install", confirmChanges: true, sourceJobId,
-        update: { updateId: offer.updateId, revision: offer.revision, eulaHash: offer.eulaHash, acceptEula: true }
-    });
-    selectedUpdate = null; el("update-plan").hidden = true; el("install-update").disabled = true;
-    show("Einzelnes Update vorgemerkt; Identität und Lizenz werden vor Ausführung erneut geprüft."); await details();
-});
 el("refresh").onclick = handle(refresh); el("logout").onclick = handle(async () => { await api("auth/logout", "POST"); clearSession(); show("Abgemeldet; Sitzung widerrufen."); });
 el("enrollment").onclick = handle(async () => {
     const code = await api("admin/enrollment-codes", "POST");
@@ -148,7 +134,7 @@ el("revoke").onclick = handle(async () => { if (selected && confirm("Gerätezugr
 el("save-policy").onclick = handle(async () => {
     if (!selected || !confirm("Gerätefreigaben für " + selected.machineName + " ändern?")) return;
     await api("admin/management/devices/" + selected.id + "/policy", "PUT", {
-        allowChanges: el("changes").checked, allowAutoRepair: el("auto").checked
+        allowChanges: el("changes").checked, allowAutoRepair: false
     }); await refresh();
 });
 el("queue").onclick = handle(async () => {
@@ -161,9 +147,9 @@ el("queue").onclick = handle(async () => {
 });
 function freshness(value) { return ({ fresh: "frisch", stale: "veraltet", "never-observed": "nie beobachtet" })[value] || value; }
 async function selectDevice(device) {
-    selected = device; selectedUpdate = null;
+    selected = device;
     el("output").textContent = ""; el("update-eula").textContent = "";
-    el("update-plan").hidden = true; el("install-update").disabled = true;
+    el("update-plan").hidden = true;
     renderFleet(); await details();
 }
 function renderFleet() {

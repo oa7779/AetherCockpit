@@ -52,7 +52,11 @@ internal static class LocalAiSetupUiTests
         Check(!xaml.Contains("NEMOTRON", StringComparison.OrdinalIgnoreCase) &&
             !xaml.Contains("NemotronLicenseAccepted", StringComparison.Ordinal) &&
             !xaml.Contains("NemotronQualification", StringComparison.Ordinal),
-            "Beta 55 setup UI must expose only the qualified Phi model");
+            "The setup UI must expose only the currently qualified Phi model");
+        Check(xaml.Contains("AETHER-Modell auswählen", StringComparison.Ordinal) &&
+            xaml.Contains("HardwareTierLabel", StringComparison.Ordinal) &&
+            code.Contains("ApprovedForAutomaticSelection", StringComparison.Ordinal),
+            "The central model manager must expose the measured tier and restrict installation choices to approved catalog models.");
         Check(code.Contains("SystemParameters.ClientAreaAnimation", StringComparison.Ordinal) &&
             code.Contains("BeginAnimation(OpacityProperty", StringComparison.Ordinal),
             "Local AI branding animation must remain restrained and honor Windows animation permission");
@@ -81,6 +85,7 @@ internal static class LocalAiSetupUiTests
                 var image = (Image)window.FindName("BrandLogo");
                 var wordmark = (TextBlock)window.FindName("Wordmark");
                 var setupButton = (Button)window.FindName("SetupButton");
+                var modelChoice = (ComboBox)window.FindName("ModelChoice");
                 Check(image.Source is BitmapSource { PixelWidth: > 100, PixelHeight: > 100 },
                     "Local AI setup must display the embedded AETHER logo");
                 Check(wordmark.Text.Replace(" ", "", StringComparison.Ordinal).Equals("AETHER", StringComparison.Ordinal) &&
@@ -88,6 +93,8 @@ internal static class LocalAiSetupUiTests
                     "Local AI setup must display the AETHER retro-neon wordmark");
                 Check(setupButton is { Width: 190, Height: 40 },
                     "Primary setup action must retain a usable button size");
+                Check(modelChoice.Items.Count == 1 && Equals(modelChoice.SelectedValue, "phi4-mini:3.8b"),
+                    "The model manager must show the qualified Phi model without exposing pending or rejected models for installation.");
                 var content = (FrameworkElement)window.Content;
 
                 foreach (var scale in new[] { 1d, 1.25d, 1.5d })

@@ -27,6 +27,25 @@ AETHER stellt daraus weder einen Messwert noch einen positiven Zustand her.
 Validierung ist keine allgemeine semantische Wahrheitsgarantie und bestätigt
 nicht die Vollständigkeit sämtlicher Windows- oder Hardwarequellen.
 
+Die Anzeige unterscheidet Semantikprüfung und Antwortformulierung. Wenn
+keine Nemotron-Semantikprüfung verfügbar ist, wird sie als „nicht verfügbar“
+angezeigt; eine deterministische Ersatzantwort wird als sichere lokale
+AETHER-Analyse gekennzeichnet.
+
+## Lokale Sprachausgabe
+
+Die vorhandene deutsche Windows-Sprachausgabe ist der lokale Fallback.
+Ein Piper-Provider ist noch nicht integriert oder installiert.
+Für Piper 1.8.0 gilt GPL-3.0
+([Quelle](https://github.com/OHF-Voice/piper1-gpl)).
+Die [Modellkarte von de_DE-thorsten-medium](https://huggingface.co/rhasspy/piper-voices/raw/main/de/de_DE/thorsten/medium/MODEL_CARD)
+nennt CC0 für den Datensatz und die Trainingsbasis, aber keine eigenständige
+Lizenz für die trainierten Modellgewichte. Piper weist ausdrücklich darauf
+hin, dass das Projekt keine Lizenz an Stimmenmodellen vergibt
+([Lizenzhinweise](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md)).
+Bis die Lizenz der konkreten Gewichte eindeutig geklärt ist, wird diese
+Stimme nicht automatisch heruntergeladen oder installiert.
+
 ## Laufdiagnose
 
 Die technische Laufdiagnose kann Status, ausgewähltes Modell, Provider,

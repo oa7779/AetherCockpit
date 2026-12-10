@@ -113,16 +113,7 @@ public static class EventMonitor
             }
         }
         $disks=@()
-        try {
-            foreach($d in @(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Where-Object Name -ne '_Total')) {
-                $busy=$null
-                if([double]$d.PercentIdleTime -le 100) { $busy=100-[double]$d.PercentIdleTime }
-                $disks+=@{Name=[string]$d.Name; ReadMbps=([double]$d.DiskReadBytesPersec/1MB);
-                    WriteMbps=([double]$d.DiskWriteBytesPersec/1MB); BusyPercent=$busy;
-                    QueueLength=[double]$d.CurrentDiskQueueLength}
-            }
-            if($disks.Count -eq 0) { $issues+='Disk-I/O: Keine Windows-Performancezähler gemeldet.' }
-        } catch { $issues+=('Disk-I/O: '+$_.Exception.Message) }
+        $issues+='Disk-I/O: Zyklische PerfDisk-Abfrage deaktiviert. Win32_PerfFormattedData_PerfDisk_PhysicalDisk kann optische und ungeeignete Wechselmedien ansprechen, bevor sie klassifiziert werden.'
         @{Timestamp=(Get-Date).ToUniversalTime().ToString('o'); Events=@($events); Issues=@($issues); DiskActivity=@($disks)} | ConvertTo-Json -Depth 5 -Compress
         """;
 }

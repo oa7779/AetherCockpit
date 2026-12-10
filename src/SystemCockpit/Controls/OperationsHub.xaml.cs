@@ -14,6 +14,34 @@ namespace SystemCockpit.Controls;
 
 public partial class OperationsHub : UserControl
 {
+    internal void OpenWindowsProblemAssistant(string? problem = null)
+    {
+        Tabs.SelectedItem = Tabs.Items.Cast<TabItem>()
+            .First(item => Equals(item.Tag, "WindowsProblemAssistant"));
+        SlowAssistant.SelectProblem(problem);
+        UpdateLegacyChrome();
+    }
+
+    private void TabSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, Tabs)) return;
+        UpdateLegacyChrome();
+    }
+
+    private void UpdateLegacyChrome()
+    {
+        var assistant = Tabs.SelectedItem is TabItem { Tag: string tag } &&
+            tag == "WindowsProblemAssistant";
+        Console.Visibility = assistant ? Visibility.Collapsed : Visibility.Visible;
+        PlanProgress.Visibility = assistant ? Visibility.Collapsed : Visibility.Visible;
+        OperationsFooter.Visibility = assistant ? Visibility.Collapsed : Visibility.Visible;
+        ConsoleRow.Height = assistant ? new GridLength(0) : new GridLength(150);
+        ProgressRow.Height = assistant ? new GridLength(0) : new GridLength(52);
+        FooterRow.Height = assistant ? new GridLength(0) : GridLength.Auto;
+        PageContextChanged?.Invoke(this, assistant
+            ? "Rechnerproblem untersuchen"
+            : (Tabs.SelectedItem as TabItem)?.Header?.ToString() ?? "Wartung");
+    }
     private readonly ObservableCollection<MaintenanceChoice> _tasks = new(MaintenancePlans.Catalog.Select(a => new MaintenanceChoice(a)));
     private readonly ObservableCollection<UpdateChoice> _updates = [];
     private readonly ObservableCollection<ManagedDevice> _devices = [];
@@ -27,13 +55,22 @@ public partial class OperationsHub : UserControl
     private string _label = "";
     public Task Pending => _pending;
     public event EventHandler? CleanerRequested;
+    public event EventHandler? RestartRequested;
+    internal event EventHandler<GuardianCase>? EscalationRequested;
+    internal event EventHandler<string>? PageContextChanged;
+    internal void RecordCleanupEffect(string result) => SlowAssistant.RecordCleanupEffect(result);
     public OperationsHub()
     {
         InitializeComponent();
+        SlowAssistant.CleanupRequested += (_, _) => CleanerRequested?.Invoke(this, EventArgs.Empty);
+        SlowAssistant.RestartRequested += (_, _) => RestartRequested?.Invoke(this, EventArgs.Empty);
+        SlowAssistant.EscalationRequested += (_, incident) =>
+            EscalationRequested?.Invoke(this, incident);
         Tasks.ItemsSource = _tasks;
         Updates.ItemsSource = _updates;
         Devices.ItemsSource = _devices;
         ApplyTemplate("Nur Diagnose");
+        UpdateLegacyChrome();
         _timer.Tick += (_, _) => Status.Text = $"{_label} / {_elapsed.Elapsed:hh\\:mm\\:ss} / letzte Ausgabe {_lastOutput:HH:mm:ss}" +
             (_maintenance ? _stopAfterStep ? " / ANHALTEN ANGEFORDERT: aktuellen Schritt abwarten" : " / Wartung wird nicht gewaltsam abgebrochen" : "");
         Loaded += async (_, _) =>
@@ -58,11 +95,16 @@ public partial class OperationsHub : UserControl
     {
         if (_maintenance)
         {
+            SetActivity(AetherActivityState.WaitingForUser);
             _stopAfterStep = true;
             Status.Text = "Anhalten nach aktuellem Schritt; Wartungsprozess wird nicht gewaltsam beendet. Bericht bleibt erhalten.";
             Write("[STOP ANGEFORDERT] Kein Folgeschritt / aktuelle Wartung geordnet abwarten.\n");
         }
-        else _stop?.Cancel();
+        else
+        {
+            SetActivity(AetherActivityState.Warning);
+            _stop?.Cancel();
+        }
     }
     private void StopClicked(object sender, RoutedEventArgs e) => Stop();
     private void ApplyTemplate(string name)
@@ -215,6 +257,7 @@ public partial class OperationsHub : UserControl
                 }
                 if (step.Action.Changes && requiresRestore && !checkpointDone)
                 {
+                    SetActivity(AetherActivityState.ApplyingChange);
                     Write("[SICHERUNG] Wiederherstellungspunkt erstellen und kontrollieren; kein Dateibackup.\n");
                     await Execute(MaintenancePlans.RestorePointScript, token, run);
                     checkpointDone = true;
@@ -225,6 +268,7 @@ public partial class OperationsHub : UserControl
                         continue;
                     }
                 }
+                SetActivity(step.Action.Changes ? AetherActivityState.ApplyingChange : AetherActivityState.Diagnosing);
                 Write($"\n[START] {step.Action.Name} / lokales Ziel {Environment.MachineName}\n");
                 var result = await Execute(step.Script, token, run);
                 if (step.Action.Id == "windowsSearch") LoadUpdates(result.Output);
@@ -288,7 +332,7 @@ public partial class OperationsHub : UserControl
         {
             result = await GuardianInvocation.RunAsync("Wartungsplan: bestätigter Werkzeugaufruf", active =>
                 AdminShell.RunAsync("$ErrorActionPreference='Stop';\n" + script, timeout, active,
-            new DirectProgress(text => Dispatcher.Invoke(() =>
+            new DirectProgress(text =>
             {
                 if (report is not null && logError is null)
                 {
@@ -297,11 +341,13 @@ public partial class OperationsHub : UserControl
                     {
                         logError = ex;
                         _stopAfterStep = true;
-                        Write("[PROTOKOLLFEHLER] " + ex.Message + " / RAM-Ausgabe bleibt; Folgewartung stoppt, aktuellen Prozess geordnet abwarten.\n");
+                        var message = "[PROTOKOLLFEHLER] " + ex.Message +
+                            " / RAM-Ausgabe bleibt; Folgewartung stoppt, aktuellen Prozess geordnet abwarten.\n";
+                        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Write(message)));
                     }
                 }
-                Write(text);
-            }))), token);
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Write(text)));
+            })), token);
         }
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or IOException or
             UnauthorizedAccessException or Win32Exception or InvalidOperationException)
@@ -479,6 +525,7 @@ public partial class OperationsHub : UserControl
     private Task RunAsync(string label, Func<CancellationToken, Task> action)
     {
         if (_stop is not null || _shutdown) { Status.Text = "Laufende Aktion zuerst beenden / Fenster wird geschlossen."; return Task.CompletedTask; }
+        SetActivity(ActivityFor(label));
         _pending = ExecuteOperation();
         return _pending;
         async Task ExecuteOperation()
@@ -491,10 +538,21 @@ public partial class OperationsHub : UserControl
             MaintenanceInputs.IsEnabled = DeviceInputs.IsEnabled = false;
             Tabs.IsEnabled = false;
             Status.Text = label + " laeuft ...";
-            try { await action(_stop.Token); Status.Text = label + " beendet. Befunde/Ausgaben prüfen."; }
-            catch (OperationCanceledException) { Status.Text = "Nicht freigegeben / abgebrochen; Teiländerungen möglich."; Write("[ABBRUCH]\n"); }
+            try
+            {
+                await action(_stop.Token);
+                SetActivity(AetherActivityState.Completed);
+                Status.Text = label + " beendet. Befunde/Ausgaben prüfen.";
+            }
+            catch (OperationCanceledException)
+            {
+                SetActivity(AetherActivityState.Warning);
+                Status.Text = "Nicht freigegeben / abgebrochen; Teiländerungen möglich.";
+                Write("[ABBRUCH]\n");
+            }
             catch (Exception ex) when (OperationError(ex))
             {
+                SetActivity(AetherActivityState.Failed);
                 Status.Text = label + ": " + ex.Message;
                 Write("[FEHLER] " + ex.Message + "\n");
                 Trace.TraceError("{0}: {1}", label, ex);
@@ -509,6 +567,26 @@ public partial class OperationsHub : UserControl
             }
         }
     }
+
+        private void SetActivity(AetherActivityState state)
+        {
+            OperationActivity.State = state;
+            if (DataContext is CockpitModel model) model.ActivityState = state;
+        }
+        internal static AetherActivityState ActivityFor(string label) =>
+            label.Contains("Netzwerk", StringComparison.OrdinalIgnoreCase) ? AetherActivityState.ScanningNetwork :
+            label.Contains("Ziel", StringComparison.OrdinalIgnoreCase) ||
+            label.Contains("Bericht", StringComparison.OrdinalIgnoreCase) ||
+            label.Contains("Vorschau", StringComparison.OrdinalIgnoreCase) ? AetherActivityState.ReadingData :
+            label.Contains("Gerät", StringComparison.OrdinalIgnoreCase) ||
+            label.Contains("Hardware", StringComparison.OrdinalIgnoreCase) ? AetherActivityState.ScanningHardware :
+            label.Contains("Wartung", StringComparison.OrdinalIgnoreCase) ? AetherActivityState.Planning :
+            label.Contains("Diagnos", StringComparison.OrdinalIgnoreCase) ? AetherActivityState.Diagnosing :
+            label.Contains("Updatesuche", StringComparison.OrdinalIgnoreCase) ||
+            label.Contains("WinSAT", StringComparison.OrdinalIgnoreCase) ||
+            label.Contains("Voraussetzungen", StringComparison.OrdinalIgnoreCase) ? AetherActivityState.InspectingSystem :
+            label.Contains("Lokal", StringComparison.OrdinalIgnoreCase) ? AetherActivityState.ReadingData :
+            AetherActivityState.Thinking;
     private static bool OperationError(Exception ex) => ex is IOException or InvalidOperationException or ArgumentException or
         UnauthorizedAccessException or JsonException or TimeoutException or System.ComponentModel.Win32Exception or
         System.Security.SecurityException or NotSupportedException or OperationCanceledException;

@@ -28,16 +28,79 @@ public sealed class AetherModelTelemetry
     }
 }
 
+public sealed record FabricResourceEstimate(
+    bool ModelResident,
+    long? ModelResidentBytes,
+    long AdditionalRequiredRamBytes,
+    long AdditionalRequiredVramBytes,
+    int ContextTokens,
+    long? EstimatedKvCacheBytes,
+    bool TextOnly,
+    bool ProjectorRequired,
+    long RamSafetyReserveBytes,
+    long VramSafetyReserveBytes);
+
+public sealed record FabricResourceDecision(
+    long? FreeRamBytes,
+    long? FreeVramBytes,
+    long? ModelResidentBytes,
+    long AdditionalRequiredRamBytes,
+    long AdditionalRequiredVramBytes,
+    int ContextTokens,
+    long? EstimatedKvCacheBytes,
+    int ParallelSlots,
+    long RamSafetyReserveBytes,
+    long VramSafetyReserveBytes,
+    long RequiredTotalRamBytes,
+    long RequiredTotalVramBytes,
+    FabricSnapshotFreshness SnapshotFreshness,
+    string ResourceDecision,
+    string ResourceDecisionReason)
+{
+    public FabricResourceAmounts SafetyReserveBytes =>
+        new(RamSafetyReserveBytes, VramSafetyReserveBytes);
+    public FabricResourceAmounts RequiredTotalBytes =>
+        new(RequiredTotalRamBytes, RequiredTotalVramBytes);
+    public bool VramMeasurementRequired { get; init; }
+    public DateTimeOffset? SnapshotCapturedAt { get; init; }
+    public DateTimeOffset? VramMeasuredAt { get; init; }
+    public DateTimeOffset ResourceCheckAt { get; init; }
+    public TimeSpan? SnapshotAge { get; init; }
+    public bool SnapshotRefreshed { get; init; }
+}
+
+public sealed record FabricResourceAmounts(long RamBytes, long VramBytes);
+
 public sealed class AetherResourceGovernor(Func<FabricHardware> hardware,
-    Func<FabricModel, CancellationToken, Task>? refreshHardware = null)
+    Func<FabricModel, CancellationToken, Task>? refreshHardware = null,
+    Func<DateTimeOffset>? utcNow = null)
 {
     public const int MaximumContextCharacters = 262144;
+    public const long DefaultRamSafetyReserveBytes = 8L << 30;
+    public const long DefaultVramSafetyReserveBytes = 2L << 30;
+    public const string LocalAcceptanceTransportSmokeTask = "local-transport-smoke";
     public static readonly TimeSpan SnapshotLifetime = TimeSpan.FromMinutes(1);
     public static readonly TimeSpan SnapshotExpiringAfter = TimeSpan.FromSeconds(45);
     public FabricHardware Hardware => hardware();
     public bool CanRefreshHardware => refreshHardware is not null;
+    internal DateTimeOffset UtcNow => utcNow?.Invoke() ?? DateTimeOffset.UtcNow;
     public Task RefreshAsync(FabricModel model, CancellationToken token) =>
         refreshHardware is null ? Task.CompletedTask : refreshHardware(model, token);
+
+    internal async Task<bool> RefreshIfRequiredAsync(FabricModel model,
+        FabricResourceEstimate? estimate, CancellationToken token)
+    {
+        if (model.Id == AetherModelRegistry.Fallback.Id) return false;
+        var requiresVram = model.RequiredVramBytes > 0 ||
+            estimate?.AdditionalRequiredVramBytes > 0 || estimate?.ModelResidentBytes is > 0;
+        var freshness = GetSnapshotFreshness(Hardware, UtcNow, requiresVram);
+        if (freshness is FabricSnapshotFreshness.Current or FabricSnapshotFreshness.Expiring ||
+            !CanRefreshHardware)
+            return false;
+        await RefreshAsync(model, token).ConfigureAwait(false);
+        return true;
+    }
+
     public static FabricSnapshotFreshness GetSnapshotFreshness(FabricHardware state, DateTimeOffset now, bool requireVram)
     {
         if (state.At == default || state.At > now || state.AvailableRamBytes is null)
@@ -53,35 +116,107 @@ public sealed class AetherResourceGovernor(Func<FabricHardware> hardware,
         return age >= SnapshotExpiringAfter ? FabricSnapshotFreshness.Expiring : FabricSnapshotFreshness.Current;
     }
 
-    public void Check(FabricModel model, FabricRequest request, int concurrency, FabricMode mode)
+    public FabricResourceDecision Check(FabricModel model, FabricRequest request, int concurrency,
+        FabricMode mode, FabricResourceEstimate? estimate = null, bool snapshotRefreshed = false)
     {
+        var localTransportSmoke = request.Task == LocalAcceptanceTransportSmokeTask;
         if (!Enum.IsDefined(mode) || mode == FabricMode.Disabled || concurrency is < 1 or > 4 || request.Schema != 1 ||
             request.Id == Guid.Empty || request.TimeoutSeconds is < 1 or > 120 ||
             request.MaximumOutputTokens < 1 ||
-            request.MaximumOutputTokens > (request.Task == "diagnosis-report" ? 2048 :
+            request.MaximumOutputTokens > (localTransportSmoke ? 64 :
+                request.Task == AetherV2SemanticContract.Task ? AetherV2SemanticContract.MaximumOutputTokens :
+                request.Task == "diagnosis-report" ? 2048 :
                 request.Task == "assistant-report" ? 1536 : 1024) ||
             request.Prompt.Length > MaximumContextCharacters ||
-            request.Task is not ("inventory-review" or "undecidable" or "assistant-report" or "diagnosis-report") ||
+            request.Task is not ("inventory-review" or "undecidable" or "assistant-report" or "diagnosis-report" or
+                "guardian-summary" or AetherV2LanguageRenderingContract.Task or AetherV2SemanticContract.Task) && !localTransportSmoke ||
+            localTransportSmoke && (mode != FabricMode.LocalOnly || request.ExternalConsent ||
+                request.Classification != DataClassification.Normal || request.ContextTokens > 8192) ||
             request.ContextTokens is < 0 or > 65536 || request.Language is not ("de" or "en") ||
             request.PromptHash != AetherPromptRegistry.HashFor(request.Task, request.Prompt))
             throw new InvalidOperationException("Inferenzmodus oder Ressourcenvertrag ist ungültig.");
-        if (model.Id == AetherModelRegistry.Fallback.Id) return;
+        if (model.Id == AetherModelRegistry.Fallback.Id)
+            return new(null, null, null, 0, 0, request.ContextTokens, null, concurrency,
+                0, 0, 0, 0, FabricSnapshotFreshness.Current, "Allowed",
+                "Deterministic fallback does not reserve model memory.");
         if (model.RequiredRamBytes <= 0 || !model.StructuredOutput || !model.Languages.Contains(request.Language) ||
             request.ContextTokens < 1 || request.ContextTokens > model.DeclaredContextTokens ||
             mode is FabricMode.LocalOnly or FabricMode.CpuOnly && !model.Offline ||
             mode == FabricMode.CpuOnly && model.RequiredVramBytes != 0)
             throw new InvalidOperationException("Modellfähigkeiten oder Offline-/CPU-Vorgabe nicht belegt.");
+        estimate ??= new FabricResourceEstimate(false, null, model.RequiredRamBytes,
+            model.RequiredVramBytes, request.ContextTokens, null, false, false,
+            DefaultRamSafetyReserveBytes, DefaultVramSafetyReserveBytes);
+        if (estimate.AdditionalRequiredRamBytes < 0 || estimate.AdditionalRequiredVramBytes < 0 ||
+            estimate.ContextTokens != request.ContextTokens || estimate.EstimatedKvCacheBytes is < 0 ||
+            estimate.RamSafetyReserveBytes < 0 || estimate.VramSafetyReserveBytes < 0 ||
+            estimate.ModelResidentBytes is < 0 ||
+            estimate.ModelResident && estimate.ModelResidentBytes is null ||
+            estimate.ProjectorRequired && estimate.TextOnly)
+            throw new InvalidOperationException("Ressourcenschätzung ist unvollständig oder widersprüchlich.");
         var state = Hardware;
-        var now = DateTimeOffset.UtcNow;
-        var freshness = GetSnapshotFreshness(state, now, model.RequiredVramBytes > 0);
-        if (freshness == FabricSnapshotFreshness.Expired)
-            throw new FabricResourceException("Hardwaremessung ist abgelaufen; vor lokaler Inferenz ist eine erneute Messung erforderlich.");
-        if (freshness == FabricSnapshotFreshness.Unavailable)
-            throw new FabricResourceException("Hardwaremessung ist nicht verfügbar; lokale Inferenz startet erst nach erfolgreicher Messung.");
-        if (state.AvailableRamBytes is not { } ram || model.RequiredRamBytes > (ram - 8L * 1024 * 1024 * 1024) / concurrency ||
-            model.RequiredVramBytes > 0 && (state.AvailableVramBytes is not { } vram ||
-                model.RequiredVramBytes > (vram - 2L * 1024 * 1024 * 1024) / concurrency))
-            throw new FabricResourceException("Aktuelle RAM-/VRAM-Reserve reicht nicht; dieser Inferenzschritt wurde nicht gestartet.");
+        var now = UtcNow;
+        var requiresVram = model.RequiredVramBytes > 0 || estimate.AdditionalRequiredVramBytes > 0 ||
+            estimate.ModelResidentBytes is > 0;
+        var freshness = GetSnapshotFreshness(state, now, requiresVram);
+        var snapshotAge = state.At == default || state.At > now
+            ? (TimeSpan?)null
+            : now - state.At;
+        if (requiresVram && state.VramMeasuredAt is { } vramMeasuredAt)
+        {
+            if (vramMeasuredAt > now)
+                snapshotAge = null;
+            else if (snapshotAge is { } currentAge && now - vramMeasuredAt > currentAge)
+                snapshotAge = now - vramMeasuredAt;
+        }
+        else if (requiresVram)
+        {
+            snapshotAge = null;
+        }
+        var availableRam = state.AvailableRamBytes;
+        var availableVram = state.AvailableVramBytes;
+        var requiredRam = checked(estimate.AdditionalRequiredRamBytes * concurrency +
+            estimate.RamSafetyReserveBytes);
+        var requiredVram = checked(estimate.AdditionalRequiredVramBytes * concurrency +
+            estimate.VramSafetyReserveBytes);
+        var reason = freshness switch
+        {
+            FabricSnapshotFreshness.Expired => "Hardwaremessung ist abgelaufen.",
+            FabricSnapshotFreshness.Unavailable => availableRam is null
+                ? "RAM-Messwert fehlt."
+                : requiresVram && availableVram is null
+                    ? "VRAM-Messwert fehlt." : "Zeitstempel der Hardwaremessung fehlt.",
+            _ when availableRam is null =>
+                "RAM-Messwert fehlt.",
+            _ when availableRam.Value < requiredRam =>
+                $"RAM zu knapp: gemessen frei {availableRam.Value} Bytes, erforderlich {requiredRam} Bytes.",
+            _ when requiresVram && availableVram is null =>
+                "VRAM-Messwert fehlt.",
+            _ when requiresVram && availableVram is { } vram && vram < requiredVram =>
+                $"VRAM zu knapp: gemessen frei {vram} Bytes, erforderlich {requiredVram} Bytes.",
+            _ => "Messwerte aktuell; zusätzliche Anforderungen inklusive Sicherheitsreserve erfüllt."
+        };
+        var allowed = (freshness is FabricSnapshotFreshness.Current or FabricSnapshotFreshness.Expiring) &&
+            availableRam is { } ram && ram >= requiredRam &&
+            (!requiresVram || availableVram is { } availableGpu && availableGpu >= requiredVram) &&
+            (!estimate.ModelResident || estimate.ModelResidentBytes is not null);
+        var decision = new FabricResourceDecision(state.AvailableRamBytes, state.AvailableVramBytes,
+            estimate.ModelResidentBytes, estimate.AdditionalRequiredRamBytes,
+            estimate.AdditionalRequiredVramBytes, estimate.ContextTokens,
+            estimate.EstimatedKvCacheBytes, concurrency, estimate.RamSafetyReserveBytes,
+            estimate.VramSafetyReserveBytes, requiredRam, requiredVram, freshness,
+            allowed ? "Allowed" : "Blocked", reason)
+        {
+            VramMeasurementRequired = requiresVram,
+            SnapshotCapturedAt = state.At == default ? null : state.At,
+            VramMeasuredAt = state.VramMeasuredAt,
+            ResourceCheckAt = now,
+            SnapshotAge = snapshotAge,
+            SnapshotRefreshed = snapshotRefreshed
+        };
+        if (!allowed)
+            throw new FabricResourceException(decision.ResourceDecisionReason, decision);
+        return decision;
     }
 }
 
@@ -91,6 +226,11 @@ public sealed class AetherInferenceScheduler : IDisposable
     private readonly AetherModelTelemetry telemetry;
     private readonly SemaphoreSlim _slots;
     private readonly SemaphoreSlim _large = new(1, 1);
+    private readonly bool _providerControlsInferenceDeadline;
+    private readonly TimeSpan? _acceptanceSchedulerDeadline;
+    private readonly Action<FabricDeadlineObservation>? _observeAcceptanceDeadline;
+    private readonly Func<FabricModel, FabricRequest, FabricResourceEstimate?>? _resourceEstimator;
+    private readonly Action<FabricResourceDecision>? _observeResourceDecision;
     private readonly object _resources = new();
     private long _reservedRam, _reservedVram;
     private int _queued, _active;
@@ -103,25 +243,53 @@ public sealed class AetherInferenceScheduler : IDisposable
         this.telemetry = telemetry;
         _slots = new(maximumConcurrentRequests, maximumConcurrentRequests);
     }
+    internal AetherInferenceScheduler(AetherResourceGovernor governor, AetherModelTelemetry telemetry,
+        int maximumConcurrentRequests, bool providerControlsInferenceDeadline,
+        TimeSpan? acceptanceSchedulerDeadline = null,
+        Action<FabricDeadlineObservation>? observeAcceptanceDeadline = null,
+        Func<FabricModel, FabricRequest, FabricResourceEstimate?>? resourceEstimator = null,
+        Action<FabricResourceDecision>? observeResourceDecision = null)
+        : this(governor, telemetry, maximumConcurrentRequests)
+    {
+        if (acceptanceSchedulerDeadline is { } deadline && deadline <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(acceptanceSchedulerDeadline));
+        _providerControlsInferenceDeadline = providerControlsInferenceDeadline;
+        _acceptanceSchedulerDeadline = acceptanceSchedulerDeadline;
+        _observeAcceptanceDeadline = observeAcceptanceDeadline;
+        _resourceEstimator = resourceEstimator;
+        _observeResourceDecision = observeResourceDecision;
+    }
     public int Queued => Volatile.Read(ref _queued);
     public int Active => Volatile.Read(ref _active);
     internal void RecordRoleOutcome(string model, FabricModelRole role, bool validated, double milliseconds) =>
         telemetry.RecordRoleOutcome(new(model, role, validated, milliseconds));
     public Task<FabricResponse> RunAsync(FabricModel model, IAetherInferenceProvider provider,
         FabricRequest request, FabricMode mode, CancellationToken token) =>
-        RunCoreAsync(model, provider, request, mode, token, refreshHardware: true);
+        RunCoreAsync(model, provider, request, mode, token);
 
     internal Task<FabricResponse> RetryWithoutRefreshAsync(FabricModel model, IAetherInferenceProvider provider,
         FabricRequest request, FabricMode mode, CancellationToken token) =>
-        RunCoreAsync(model, provider, request, mode, token, refreshHardware: false);
+        RunCoreAsync(model, provider, request, mode, token);
 
     private async Task<FabricResponse> RunCoreAsync(FabricModel model, IAetherInferenceProvider provider,
-        FabricRequest request, FabricMode mode, CancellationToken token, bool refreshHardware)
+        FabricRequest request, FabricMode mode, CancellationToken token)
     {
         if (Interlocked.Increment(ref _queued) > 16)
         { Interlocked.Decrement(ref _queued); throw new InvalidOperationException("Inferenzwarteschlange voll."); }
         var waiting = true; var slot = false; var large = false;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(request.TimeoutSeconds is >= 1 and <= 120 ? request.TimeoutSeconds : 1));
+        var budget = _acceptanceSchedulerDeadline ??
+            TimeSpan.FromSeconds(request.TimeoutSeconds is >= 1 and <= 120 ? request.TimeoutSeconds : 1);
+        var deadlineStartedAt = DateTimeOffset.UtcNow;
+        var schedulerDeadline = new FabricDeadlineObservation("Scheduler", "Preflight", budget.TotalMilliseconds,
+            deadlineStartedAt, deadlineStartedAt + budget, null, null, null);
+        using var deadline = new CancellationTokenSource(budget);
+        _observeAcceptanceDeadline?.Invoke(schedulerDeadline);
+        using var deadlineRegistration = deadline.Token.Register(() =>
+            _observeAcceptanceDeadline?.Invoke(schedulerDeadline with
+            {
+                CancelledAt = DateTimeOffset.UtcNow,
+                OuterCancellationRequested = token.IsCancellationRequested
+            }));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
         var watch = Stopwatch.StartNew();
         var before = Environment.WorkingSet;
@@ -134,24 +302,64 @@ public sealed class AetherInferenceScheduler : IDisposable
             Interlocked.Decrement(ref _queued); waiting = false;
             Interlocked.Increment(ref _active);
             var reserved = false;
+            long reservedRamBytes = 0;
+            long reservedVramBytes = 0;
             try
             {
-                if (refreshHardware && model.Id != AetherModelRegistry.Fallback.Id &&
-                    request.Classification == DataClassification.Sensitive &&
-                    provider is CompatibleInferenceProvider { IsLoopback: true })
-                    await governor.RefreshAsync(model, linked.Token).ConfigureAwait(false);
-                governor.Check(model, request, 1, mode);
+                var estimate = _resourceEstimator?.Invoke(model, request);
+                var snapshotRefreshed = await governor.RefreshIfRequiredAsync(model,
+                    estimate, linked.Token).ConfigureAwait(false);
+                FabricResourceDecision resourceDecision;
+                try
+                {
+                    resourceDecision = governor.Check(model, request, 1, mode,
+                        estimate, snapshotRefreshed);
+                }
+                catch (FabricResourceException ex)
+                {
+                    if (ex.Decision is { } blockedDecision)
+                        _observeResourceDecision?.Invoke(blockedDecision);
+                    throw;
+                }
+                _observeResourceDecision?.Invoke(resourceDecision);
                 if (model.Id != AetherModelRegistry.Fallback.Id)
                     lock (_resources)
                     {
                         var hardware = governor.Hardware;
-                        if (hardware.AvailableRamBytes is not { } ram || _reservedRam + model.RequiredRamBytes > ram - (8L << 30) ||
-                            model.RequiredVramBytes > 0 && (hardware.AvailableVramBytes is not { } vram ||
-                                _reservedVram + model.RequiredVramBytes > vram - (2L << 30)))
+                        if (hardware.AvailableRamBytes is not { } ram ||
+                            _reservedRam + resourceDecision.AdditionalRequiredRamBytes >
+                                ram - resourceDecision.RamSafetyReserveBytes ||
+                            resourceDecision.VramMeasurementRequired &&
+                                (hardware.AvailableVramBytes is not { } vram ||
+                                 _reservedVram + resourceDecision.AdditionalRequiredVramBytes >
+                                    vram - resourceDecision.VramSafetyReserveBytes))
                             throw new InvalidOperationException("Gemeinsames Inferenz-Speicherbudget bereits reserviert.");
-                        _reservedRam += model.RequiredRamBytes; _reservedVram += model.RequiredVramBytes; reserved = true;
+                        _reservedRam += resourceDecision.AdditionalRequiredRamBytes;
+                        _reservedVram += resourceDecision.AdditionalRequiredVramBytes;
+                        reservedRamBytes = resourceDecision.AdditionalRequiredRamBytes;
+                        reservedVramBytes = resourceDecision.AdditionalRequiredVramBytes;
+                        reserved = true;
                     }
-                response = await provider.InferAsync(model, request, linked.Token).ConfigureAwait(false);
+                var providerRequest = request;
+                if (_providerControlsInferenceDeadline)
+                {
+                    var observe = request.ObserveInferenceMilestone;
+                    providerRequest = request with
+                    {
+                        ObserveInferenceMilestone = (milestone, at) =>
+                        {
+                            if (milestone == FabricInferenceMilestone.RequestSent &&
+                                !deadline.IsCancellationRequested)
+                            {
+                                deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+                                _observeAcceptanceDeadline?.Invoke(schedulerDeadline with
+                                    { Phase = "DisabledAfterRequest", DeadlineAt = null });
+                            }
+                            observe?.Invoke(milestone, at);
+                        }
+                    };
+                }
+                response = await provider.InferAsync(model, providerRequest, linked.Token).ConfigureAwait(false);
                 if (request.ModelId != model.Id || response.ModelId != model.Id || response.Json.Length > (provider.Info.Kind == FabricProviderKind.Deterministic ? 65536 : 16384) ||
                     response.InputTokens < 0 || response.OutputTokens < 0 || response.OutputTokens > request.MaximumOutputTokens ||
                     response.GenerationSeconds is { } seconds && (!double.IsFinite(seconds) || seconds < 0) ||
@@ -163,7 +371,11 @@ public sealed class AetherInferenceScheduler : IDisposable
             }
             finally
             {
-                if (reserved) lock (_resources) { _reservedRam -= model.RequiredRamBytes; _reservedVram -= model.RequiredVramBytes; }
+                if (reserved) lock (_resources)
+                {
+                    _reservedRam -= reservedRamBytes;
+                    _reservedVram -= reservedVramBytes;
+                }
                 Interlocked.Decrement(ref _active);
             }
         }

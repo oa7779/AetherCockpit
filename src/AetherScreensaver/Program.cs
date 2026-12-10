@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Threading;
 using SystemCockpit.Services;
 
 namespace AetherScreensaver;
@@ -24,7 +25,10 @@ internal sealed record SaverArguments(SaverMode Mode, nint Parent = 0)
 
 internal static class Program
 {
-    internal static string ConfigurationMessage => DesktopUiText.Get("Saver.Configuration");
+    internal static string ConfigurationMessage =>
+        System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en"
+            ? "Configuration only: Windows screensaver settings are not changed, and no hardware inventory, full renderer or live query starts."
+            : "Nur Konfiguration: Keine Hardwareinitialisierung, kein Vollbildrenderer und keine Live-Abfrage. Windows-Bildschirmschonereinstellungen werden nicht geändert.";
 
     [STAThread]
     private static int Main(string[] args)
@@ -45,21 +49,35 @@ internal static class Program
                 return 0;
             }
             System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
+            if (options.Mode == SaverMode.Configure)
+            {
+                var configurationApp = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+                return configurationApp.Run(new SaverConfigurationWindow());
+            }
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            if (options.Mode == SaverMode.Preview)
+            {
+                app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                var preview = new SaverPreviewWindow(options.Parent);
+                return app.Run(preview);
+            }
             foreach (var source in new[] { "Controls/NeonInputs.xaml", "Controls/NeonGlass.xaml" })
                 app.Resources.MergedDictionaries.Add(new ResourceDictionary
                 {
                     Source = new Uri($"pack://application:,,,/SystemCockpit;component/{source}")
                 });
-            if (options.Mode == SaverMode.Configure)
+            using var exclusive = new Mutex(false, @"Local\AetherScreensaver-Fullscreen");
+            var acquired = false;
+            try { acquired = exclusive.WaitOne(0, false); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired) return 0;
+            try
             {
-                MessageBox.Show(ConfigurationMessage, DesktopUiText.Get("Saver.Title"),
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-                return 0;
+                using var session = new SaverSession(app, options);
+                app.Dispatcher.BeginInvoke(session.Start);
+                return app.Run();
             }
-            using var session = new SaverSession(app, options);
-            app.Dispatcher.BeginInvoke(session.Start);
-            return app.Run();
+            finally { exclusive.ReleaseMutex(); }
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or
             System.ComponentModel.Win32Exception or System.IO.IOException or UnauthorizedAccessException or

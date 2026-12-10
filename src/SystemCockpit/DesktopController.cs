@@ -26,7 +26,7 @@ internal sealed class DesktopController : IDisposable
     internal int GadgetCount => _gadgets.Count;
 
     public DesktopController(MainWindow main, CockpitModel model, Action<CockpitSettings> save, Action exit,
-        Action openDiagnostics)
+        Action openDiagnostics, Action? togglePerformanceMode = null)
     {
         _main = main;
         _model = model;
@@ -44,8 +44,10 @@ internal sealed class DesktopController : IDisposable
         void Menu(string text, Action action) => _tray.ContextMenuStrip.Items.Add(text, null,
             (_, _) => _main.Dispatcher.Invoke(action));
         Menu(DesktopText.Get("Tray.Open"), () => WindowActivation.Show(_main));
+        Menu("AETHER Hilfe · Rechner prüfen und Unterstützung anfordern", OpenHelp);
         Menu(DesktopText.Get("Tray.Settings"), OpenSettings);
         Menu(DesktopText.Get("Tray.Network"), OpenNetwork);
+        Menu("Leistungsmodus aktivieren / beenden", () => togglePerformanceMode?.Invoke());
         Menu(DesktopText.Get("Tray.GadgetsToggle"), () =>
         {
             _hidden = !_hidden;
@@ -91,6 +93,12 @@ internal sealed class DesktopController : IDisposable
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
         WindowActivation.Show(_settingsWindow);
+    }
+
+    public void OpenHelp()
+    {
+        var help = new AetherHelpWindow { Owner = _main };
+        help.Show();
     }
 
     public void OpenNetwork()

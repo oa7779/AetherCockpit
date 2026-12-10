@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using AetherOperations.Platform;
 
@@ -9,6 +11,19 @@ namespace AetherOperations.Intelligence;
 public sealed record FabricAgent(string Id, string Purpose);
 public sealed class AetherAgentRegistry
 {
+    public enum UserQuestionKind
+    {
+        Other,
+        SystemStatus,
+        WindowsIdentity,
+        Performance,
+        Memory,
+        Storage,
+        Guardian,
+        Network,
+        Anomalies,
+        ActionNeeded
+    }
     public ImmutableArray<FabricAgent> Agents { get; } =
     [
         new("Orchestrator", "Belegabdeckung und begrenzte Koordination"), new("Intent", "Absicht und fehlende Angaben"),
@@ -19,11 +34,70 @@ public sealed class AetherAgentRegistry
         new("ScriptReview", "Statische Musterprüfung ohne Ausführung"), new("Policy", "Hostrolle und Zielgrenzen"),
         new("Report", "Beleggestützte deutsche Zusammenfassung"), new("Critic", "Fehlende, veraltete und widersprüchliche Belege")
     ];
-    public static bool IsSystemSummary(string input) => AetherSafetyClassifier.Inspect(input).IsEmpty &&
-        (input.Contains("systemstatus", StringComparison.OrdinalIgnoreCase) || input.Contains("systemzustand", StringComparison.OrdinalIgnoreCase)) &&
-        (input.Contains("zusammen", StringComparison.OrdinalIgnoreCase) || input.Contains("status", StringComparison.OrdinalIgnoreCase));
+    public static UserQuestionKind ClassifyUserQuestion(string input)
+    {
+        if (AetherSafetyClassifier.Inspect(input).Length > 0) return UserQuestionKind.Other;
+        var normalized = Regex.Replace(input.Normalize(NormalizationForm.FormD).ToLowerInvariant(),
+            @"\p{Mn}", "", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        bool Has(params string[] terms) => terms.Any(term =>
+            Regex.IsMatch(normalized, @"\b" + Regex.Escape(term) + @"\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
+        bool HasStem(params string[] terms) => terms.Any(term =>
+            Regex.IsMatch(normalized, @"\b" + Regex.Escape(term) + @"[a-z0-9]*\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
+
+        if (Regex.IsMatch(normalized,
+                @"\bwindows(?:\s*[- ]\s*|\s+)(?:version|edition|release|build|architektur)\b|\b(?:version|edition|release|build|architektur)\s+(?:von\s+)?windows\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+            return UserQuestionKind.WindowsIdentity;
+        if (Has("guardian")) return UserQuestionKind.Guardian;
+        if (Has("internet", "wlan", "lan", "wifi") || HasStem("netzwerk", "verbindung"))
+            return UserQuestionKind.Network;
+        if (Has("nvme", "storage") ||
+            HasStem("ssd", "laufwerk", "festplatte", "datentrager", "speicherplatz"))
+            return UserQuestionKind.Storage;
+        if (Has("ram") || HasStem("arbeitsspeicher")) return UserQuestionKind.Memory;
+        if (Has("langsam", "leistung", "cpu", "ausgelastet") ||
+            HasStem("auslast", "ausgelast", "belast"))
+            return UserQuestionKind.Performance;
+        if (HasStem("auffall", "anomal", "problem", "fehler")) return UserQuestionKind.Anomalies;
+        if (Has("tun", "unternehmen", "handeln") || normalized.Contains("muss ich", StringComparison.Ordinal))
+            return UserQuestionKind.ActionNeeded;
+        if (HasStem("zustandsbericht", "systembericht") || Has("zustand", "systemstatus") ||
+            Regex.IsMatch(normalized, @"\b(wie geht|wie sieht|lauft alles|ist alles|system)\b",
+                RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+            return UserQuestionKind.SystemStatus;
+        return UserQuestionKind.Other;
+    }
+    public static bool IsSystemSummary(string input) =>
+        ClassifyUserQuestion(input) != UserQuestionKind.Other;
     public static FabricModelRole RoleFor(string input) =>
         IsSystemSummary(input) ? FabricModelRole.FastAssistant : FabricModelRole.DiagnosticReasoner;
+    public static string NormalizeFastAssistantInput(string input)
+    {
+        return ClassifyUserQuestion(input) switch
+        {
+            UserQuestionKind.WindowsIdentity =>
+                "Beantworte die ausdrückliche Frage zur Windows-Identität. Nenne Produkt, Edition, Release, Build und Architektur, soweit sie belegt sind; kennzeichne fehlende Angaben als nicht verfügbar und leite keine Werte ab.",
+            UserQuestionKind.Performance =>
+                "Fasse die aktuelle Systemauslastung und den belegten Ressourcenbeitrag zusammen. " +
+                "Die Befunde müssen mindestens einen Messwert zu CPU oder RAM enthalten. Nenne nur vorhandene Messwerte und keine unbelegte Ursache.",
+            UserQuestionKind.Anomalies =>
+                "Fasse aktuelle, belegte Auffälligkeiten zusammen. Wenn es keine gibt, schreibe ausdrücklich, dass keine aktuelle Auffälligkeit belegt ist.",
+            UserQuestionKind.Memory =>
+                "Beantworte, ob der Arbeitsspeicher aktuell knapp wird, nur anhand verfügbarer RAM-Gesamt- und Freiwerte.",
+            UserQuestionKind.Storage =>
+                "Beantworte den Speicher- und Laufwerkszustand anhand verfügbarer Storage- und Volumebelege.",
+            UserQuestionKind.Guardian =>
+                "Fasse den aktuellen Guardian-Zustand, offene Fälle und jüngste Maßnahmen nur anhand vorhandener Guardian-Belege zusammen.",
+            UserQuestionKind.Network =>
+                "Fasse den verfügbaren Netzwerkzustand zusammen und trenne Adapterstatus von Internet- oder Managererreichbarkeit.",
+            UserQuestionKind.ActionNeeded =>
+                "Bewerte, ob die verfügbaren Daten einen begründeten nächsten Schritt zeigen. Empfehle höchstens eine lesende AETHER-Prüfung.",
+            _ =>
+                "Fasse den aktuellen AETHER-Systemstatus verständlich zusammen: Gesamtbewertung, belegte Auffälligkeiten, praktische Einschätzung und höchstens eine sinnvolle Empfehlung."
+        };
+    }
     public static string Intent(string input) => IsSystemSummary(input) ? "inventory-review" : AetherSafetyClassifier.Inspect(input).IsEmpty &&
         new[] { "prüf", "pruef", "check", "invent", "analyse", "untersuch" }.Any(s => input.Contains(s, StringComparison.OrdinalIgnoreCase)) &&
         new[] { "speicher", "storage", "cpu", "fehler", "error", "ereignis", "event", "laufwerk", "smart", "nvme",
@@ -51,7 +125,7 @@ public sealed class AetherAgentRegistry
             e.Metadata.Timestamp <= DateTimeOffset.UtcNow && DateTimeOffset.UtcNow - e.Metadata.Timestamp < TimeSpan.FromMinutes(10)).ToImmutableArray();
         if (agent is "Performance" or "Event" or "Windows" or "Inventory")
         {
-            var fields = agent switch { "Performance" => new[] { "freeBytes", "cpuPercent" }, "Event" => ["systemErrors24h", "maximumEventRepetitions24h"],
+            var fields = agent switch { "Performance" => new[] { "freeBytes", "cpuPercent" }, "Event" => ["windowsEventObservation"],
                 "Windows" => ["operatingSystem"], _ => ["freeBytes", "architecture"] };
             return targets.SelectMany(target => fields.Select(field =>
             {
@@ -61,13 +135,18 @@ public sealed class AetherAgentRegistry
                     return new FabricFinding(agent, target.Id, FabricProof.Undecidable, field + ": kein ausreichend aktueller Beleg.", [], [field]);
                 if (matching.Select(f => f.Value).Distinct().Count() > 1)
                     return new FabricFinding(agent, target.Id, FabricProof.Undecidable, field + ": widersprüchliche Quellen.", matching.Select(f => f.Id).ToImmutableArray(), ["Konflikt auflösen"]);
+                if (field == "windowsEventObservation")
+                {
+                    var observation = AetherToolBroker.ValidateWindowsEventObservation(fact.Value!);
+                    return new FabricFinding(agent, target.Id,
+                        observation.QueryStatus == "unavailable" ? FabricProof.Undecidable : FabricProof.Observed,
+                        AetherToolBroker.DescribeWindowsEventObservation(observation), [fact.Id], []);
+                }
                 var numeric = decimal.TryParse(fact.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var value);
                 var detail = field switch
                 {
                     "freeBytes" when numeric && value < 20m * 1024 * 1024 * 1024 => "Weniger als die Prüfgrenze von 20 GiB frei; Ursache nicht belegt.",
                     "cpuPercent" when numeric && value >= 80 => "CPU-Probe über der Prüfgrenze von 80 Prozent; kein Nachweis dauerhafter Last oder ihrer Ursache.",
-                    "systemErrors24h" when numeric && value > 1 => "Mehrere Systemfehler im begrenzten Zeitfenster; Anzahl allein beweist keine Ursache.",
-                    "maximumEventRepetitions24h" when numeric && value > 1 => "Wiederkehrende Provider-/Ereignis-ID innerhalb der begrenzten Probe; Ursache und Vollständigkeit nicht belegt.",
                     _ => field + ": " + fact.Value
                 };
                 return new FabricFinding(agent, target.Id, FabricProof.Observed,
@@ -125,15 +204,25 @@ public sealed class AetherIntelligenceHost
         IProgress<FabricProgressPhase>? progress = null, FabricRunDiagnostics? diagnostics = null)
     {
         TargetInventory.Validate(new PlatformInventory(1, selected, []));
-        if (selected.IsEmpty || input.Length > 8192) throw new ArgumentException("Explizite begrenzte Anfrage und Zielmenge erforderlich.");
+        if (selected.IsEmpty || string.IsNullOrWhiteSpace(input) || input.Length > 8192)
+            throw new ArgumentException("Eine nicht leere, begrenzte Anfrage und Zielmenge sind erforderlich.");
         AetherSafetyClassifier.RequireNoSecrets(input);
         var issues = AetherSafetyClassifier.Inspect(input).ToBuilder();
         if (mode == FabricMode.Disabled) throw new InvalidOperationException("Intelligence ist ausgeschaltet.");
         progress?.Report(FabricProgressPhase.Preparing);
         var id = Guid.NewGuid();
-        var observedFields = AetherAgentRegistry.IsSystemSummary(input) || selected.Length == 1
+        var questionKind = AetherAgentRegistry.ClassifyUserQuestion(input);
+        diagnostics?.Update(d =>
+        {
+            d.UserRequestHash = PlatformJson.TextHash(input.Trim().Normalize().ToUpperInvariant());
+            d.RecognizedIntent = questionKind.ToString();
+            d.IntelligenceMode = questionKind == AetherAgentRegistry.UserQuestionKind.Other
+                ? "Diagnostic"
+                : "ReadingQuestion";
+        });
+        var observedFields = AetherAgentRegistry.IsSystemSummary(input) && selected.Length == 1
             ? AetherToolBroker.ReadTools["system.status"]
-            : ["freeBytes", "cpuPercent", "systemErrors24h", "maximumEventRepetitions24h", "operatingSystem", "architecture"];
+            : ["freeBytes", "cpuPercent", "windowsEventObservation", "operatingSystem", "architecture"];
         _audit.Record("Untersuchung gestartet", PlatformJson.Hash(new { id, Targets = selected.Select(t => t.Id), AetherPromptRegistry.Hash }));
         var observations = new ConcurrentBag<FabricObservation>();
         progress?.Report(FabricProgressPhase.ReadingSystemData);
@@ -156,9 +245,12 @@ public sealed class AetherIntelligenceHost
                         .ToImmutableDictionary();
                     foreach (var (field, fact) in fields)
                     {
-                        if (fact.Value?.Length > (AetherToolBroker.IsEventGroupField(field) ? 512 : 256) ||
+                        if (fact.Value?.Length > (AetherToolBroker.IsEventGroupField(field) ? 512 :
+                                field == "windowsEventObservation" ? 4096 : 256) ||
                             fact.Metadata.Classification == DataClassification.Secret)
                             throw new InvalidDataException("Unzulässiges Beobachtungsfeld.");
+                        if (field == "windowsEventObservation" && fact.Value is { } eventObservation)
+                            AetherToolBroker.ValidateWindowsEventObservation(eventObservation);
                         if (AetherToolBroker.IsEventGroupField(field) && fact.Value is { } value)
                             AetherToolBroker.ValidateEventGroup(value);
                         if (AetherToolBroker.IsVolumeField(field) && fact.Value is { } volume)
@@ -184,7 +276,8 @@ public sealed class AetherIntelligenceHost
                 AetherToolBroker.IsVolumeField(field)).Order(StringComparer.Ordinal)))
         {
             observation.Facts.TryGetValue(field, out var fact);
-            if (fact is not null && (fact.Value?.Length > (AetherToolBroker.IsEventGroupField(field) ? 512 : 256) ||
+            if (fact is not null && (fact.Value?.Length > (AetherToolBroker.IsEventGroupField(field) ? 512 :
+                    field == "windowsEventObservation" ? 4096 : 256) ||
                 fact.Metadata.Classification == DataClassification.Secret))
                 throw new InvalidDataException("Belegfeld zu groß oder geheim; keine Modellübernahme.");
             evidence.Add(new(Guid.NewGuid(), observation.TargetId, field, fact?.Value, field switch
@@ -195,6 +288,25 @@ public sealed class AetherIntelligenceHost
                     classification: DataClassification.Sensitive), _principal.Id, observation.Simulated));
         }
         var facts = evidence.ToImmutable();
+        diagnostics?.Update(d =>
+        {
+            var evidenceTimes = facts.Where(item =>
+                    item.Metadata.Availability == DataAvailability.Available)
+                .Select(item => item.Metadata.Timestamp).ToArray();
+            var cpuMeasurement = facts.Where(item => item.Field == "cpuPercent" &&
+                    AetherAnswerValidator.IsCurrentEvidence(item, DateTimeOffset.UtcNow))
+                .OrderByDescending(item => item.Metadata.Timestamp)
+                .FirstOrDefault();
+            d.EvidenceSnapshotAt = evidenceTimes.Length == 0 ? null : evidenceTimes.Max();
+            d.EvidenceCount = facts.Count(item =>
+                AetherAnswerValidator.IsCurrentEvidence(item, DateTimeOffset.UtcNow));
+            d.EvidenceFields = facts.Where(item =>
+                    AetherAnswerValidator.IsCurrentEvidence(item, DateTimeOffset.UtcNow))
+                .Select(item => item.Field).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            if (cpuMeasurement?.Value is { } cpuValue &&
+                double.TryParse(cpuValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var cpuPercent))
+                d.SystemCpuPercent = cpuPercent;
+        });
         var role = AetherAgentRegistry.RoleFor(input);
         var findings = await Agents.AnalyzeAsync(input, facts, selected, _principal, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
@@ -206,6 +318,7 @@ public sealed class AetherIntelligenceHost
         if (citations.IsEmpty) issues.Add("Keine passende freigegebene Wissensquelle; keine Quelle erfunden.");
         var modelCitations = ImmutableArray<FabricCitation>.Empty;
         var context = new AetherContextManager().Build(input, allowed.Select(t => t.Id).ToImmutableArray(), modelCitations, facts);
+        diagnostics?.Update(d => d.ContextCharacters = context.Length);
         token.ThrowIfCancellationRequested();
         progress?.Report(FabricProgressPhase.PreparingModel);
         var routed = _router.Route("de", mode, DataClassification.Sensitive, preferredModel,
@@ -252,13 +365,16 @@ public sealed class AetherIntelligenceHost
             token.ThrowIfCancellationRequested();
             modelId = response.ModelId;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or
+        catch (Exception ex) when (ex is OllamaStreamException or HttpRequestException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or
             FabricContractException or FabricResourceException ||
+            ex is FabricRuntimeTimeoutException ||
             ex is OperationCanceledException && !token.IsCancellationRequested)
         {
             if (routed.Model.Id == AetherModelRegistry.Fallback.Id) throw;
             var detail = proposalStage == "Vorschlags-JSON" ? ex switch
             {
+                OllamaStreamException => "Der lokale Modellprovider konnte den Antwortstream nicht abschließen.",
+                OllamaHttpException => "Der lokale Modellprovider hat die Anfrage mit einem HTTP-Fehler abgelehnt.",
                 FabricContractException contract => contract.Diagnostic,
                 JsonException => "Vorschlags-JSON abgelehnt: JSON-Schema ungültig.",
                 InvalidDataException => "Vorschlags-Broker abgelehnt: Brokervertrag verletzt.",
@@ -267,7 +383,11 @@ public sealed class AetherIntelligenceHost
                 _ => "Vorschlags-JSON abgelehnt."
             } : ex switch
             {
+                OllamaStreamException => "Der lokale Modellprovider konnte den Antwortstream nicht abschließen.",
+                OllamaHttpException => "Der lokale Modellprovider hat die Anfrage mit einem HTTP-Fehler abgelehnt.",
                 FabricResourceException resource => resource.Message,
+                FabricRuntimeTimeoutException timeout =>
+                    $"AETHER Runtimephase {timeout.Phase} hat das Zeitlimit überschritten.",
                 FabricContractException contract => contract.Diagnostic,
                 HttpRequestException { StatusCode: null } => "Modellprovider nicht erreichbar.",
                 HttpRequestException http => $"Providerantwort ungültig: HTTP {(int)http.StatusCode!.Value}.",
@@ -278,15 +398,49 @@ public sealed class AetherIntelligenceHost
                 _ => "Modellanfrage durch Ressourcen- oder Modellvertrag blockiert."
             };
             issues.Add(detail + "; regelbasierter Rückfall, keine gültige Modellantwort behauptet.");
-            modelFallbackReason = proposalStage == "Vorschlags-JSON" ? "ValidationFailed" : "InferenceFailed";
+            modelFallbackReason = ex is FabricRuntimeTimeoutException or OperationCanceledException
+                ? "RuntimeTimeout"
+                : ex is OllamaHttpException ? "ProviderHttpFailure"
+                : ex is OllamaStreamException ? "ProviderStreamFailure"
+                : proposalStage == "Vorschlags-JSON" ? "ValidationFailed" : "InferenceFailed";
             diagnostics?.Update(d =>
             {
                 d.FallbackReason = modelFallbackReason;
                 d.FallbackDetail = detail;
+                d.FailureCategory = ex switch
+                {
+                    OllamaHttpException httpError => httpError.Diagnostic.FailureKind.ToString(),
+                    OllamaStreamException streamError => streamError.FailureKind.ToString(),
+                    HttpRequestException { StatusCode: null } => "RuntimeUnavailable",
+                    FabricRuntimeTimeoutException timeout => timeout.Phase + "Timeout",
+                    OperationCanceledException => "Timeout",
+                    JsonException => "InvalidJson",
+                    FabricContractException => "SchemaOrEvidenceValidation",
+                    FabricResourceException => "ResourceBudget",
+                    UnauthorizedAccessException => "PermissionDenied",
+                    _ => "ProviderError"
+                };
                 d.InferenceStarted = true;
                 d.InferenceSucceeded = proposalStage == "Vorschlags-JSON";
                 d.ExceptionType = ex.GetType().FullName;
-                d.ExceptionDetail = detail;
+                d.ExceptionDetail = ex switch
+                {
+                    OllamaHttpException httpDiagnostic => JsonSerializer.Serialize(new
+                    {
+                        httpDiagnostic.Diagnostic,
+                        innerExceptionType = httpDiagnostic.InnerException?.GetType().FullName
+                    }, FabricJson.Options),
+                    OllamaStreamException streamDiagnostic => JsonSerializer.Serialize(new
+                    {
+                        streamDiagnostic.FailureKind,
+                        streamDiagnostic.ProviderErrorKind,
+                        streamDiagnostic.ProviderErrorMessage,
+                        streamDiagnostic.ChunkDiagnostic,
+                        innerExceptionType = streamDiagnostic.InnerException?.GetType().FullName,
+                        innerExceptionMessage = streamDiagnostic.InnerException?.Message
+                    }, FabricJson.Options),
+                    _ => detail
+                };
             });
             System.Diagnostics.Trace.TraceWarning("AETHER Intelligence FallbackReason=ProposalFailed: {0}", detail);
             _audit.Record("Modellfallback: ProposalFailed", PlatformJson.Hash(new { proposalStage, detail }));
@@ -320,23 +474,43 @@ public sealed class AetherIntelligenceHost
             var actual = _models.Entries.Single(e => e.Model.Id == modelId);
             attemptedAnswerModelId = actual.Model.Id;
             attemptedAnswerProviderKind = actual.Provider.Info.Kind;
-            assistant = await new AetherAssistant(_scheduler).AnswerAsync(input, allowed.Select(t => t.Id).ToImmutableArray(),
-                facts, modelCitations, actual.Model, actual.Provider, routed.Reason, mode, token, progress, diagnostics).ConfigureAwait(false);
+            assistant = await new AetherAssistant(_scheduler).AnswerAsync(input,
+                allowed.Select(t => t.Id).ToImmutableArray(), facts, modelCitations, actual.Model,
+                actual.Provider, routed.Reason, mode, token, progress, diagnostics).ConfigureAwait(false);
+            if (modelId == AetherModelRegistry.Fallback.Id &&
+                diagnostics?.FailureCategory is "ListenerTimeout" or "ModelLoadTimeout" or "RuntimeTimeout")
+                assistant = assistant with
+                {
+                    Answer = assistant.Answer with
+                    {
+                        Summary = "Die lokale KI hat nicht rechtzeitig geantwortet. AETHER wertet deshalb die aktuellen Systemdaten direkt aus. " +
+                            assistant.Answer.Summary
+                    }
+                };
             token.ThrowIfCancellationRequested();
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or
+        catch (Exception ex) when (ex is OllamaStreamException or HttpRequestException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or
             FabricContractException or FabricResourceException ||
+            ex is FabricRuntimeTimeoutException ||
             ex is OperationCanceledException && !token.IsCancellationRequested)
         {
             if (modelId == AetherModelRegistry.Fallback.Id) throw;
             var outputTruncated = ex is FabricContractException { Stage: "OutputTruncated" };
             var detail = ex switch
             {
+                OllamaStreamException => "Die lokale Modellantwort wurde wegen eines Provider-Streamfehlers nicht übernommen.",
+                OllamaHttpException => "Die lokale Modellantwort wurde wegen eines Provider-HTTP-Fehlers nicht übernommen.",
                 FabricContractException { Stage: "OutputTruncated" } =>
                     "Die lokale Modellantwort erreichte das Ausgabelimit und war unvollständig (done_reason=length).",
                 FabricContractException contract => contract.Diagnostic,
                 FabricResourceException resource => resource.Message,
+                FabricRuntimeTimeoutException timeout =>
+                    $"Die AETHER-Runtime hat das Zeitlimit in Phase {timeout.Phase} überschritten.",
+                OperationCanceledException =>
+                    "Die lokale KI hat nicht rechtzeitig geantwortet. AETHER wertet deshalb die aktuellen Systemdaten direkt aus.",
                 HttpRequestException { StatusCode: null } => "Modellprovider nicht erreichbar.",
+                HttpRequestException http when http.StatusCode is { } status && (int)status >= 500 =>
+                    $"Modellprovider meldet HTTP {(int)http.StatusCode.Value}.",
                 HttpRequestException http => $"Providerantwort ungültig: HTTP {(int)http.StatusCode!.Value}.",
                 JsonException => "Antwort-JSON syntaktisch ungültig.",
                 InvalidDataException => "Antwort-Validierung: Schema oder Belegvertrag ungültig.",
@@ -344,16 +518,51 @@ public sealed class AetherIntelligenceHost
                 _ => "Modellantwort nicht validiert."
             };
             issues.Add(detail + "; regelbasierte Beleganzeige, keine gültige Modellantwort behauptet.");
-            var fallbackReason = outputTruncated ? "OutputTruncated" :
+            var fallbackReason = ex is FabricRuntimeTimeoutException or OperationCanceledException ? "RuntimeTimeout" :
+                ex is OllamaStreamException ? "ProviderStreamFailure" :
+                ex is OllamaHttpException ? "ProviderHttpFailure" :
+                outputTruncated ? "OutputTruncated" :
                 diagnostics?.InferenceSucceeded == true ? "ValidationFailed" : "InferenceFailed";
             diagnostics?.Update(d =>
             {
                 d.FallbackReason = fallbackReason;
                 d.FallbackDetail = detail;
+                d.FailureCategory = ex switch
+                {
+                    OllamaHttpException httpError => httpError.Diagnostic.FailureKind.ToString(),
+                    OllamaStreamException streamError => streamError.FailureKind.ToString(),
+                    HttpRequestException { StatusCode: null } => "RuntimeUnavailable",
+                    HttpRequestException http when http.StatusCode is { } status && (int)status >= 500 => "Http500",
+                    FabricRuntimeTimeoutException timeout => timeout.Phase + "Timeout",
+                    OperationCanceledException => d.FailureCategory ?? "Timeout",
+                    JsonException => "InvalidJson",
+                    FabricContractException { Stage: "OutputTruncated" } => "OutputBudget",
+                    FabricContractException => "SchemaOrEvidenceValidation",
+                    FabricResourceException => "ResourceBudget",
+                    UnauthorizedAccessException => "PermissionDenied",
+                    _ => "ProviderError"
+                };
                 if (d.InferenceSucceeded == true) d.ValidatorSucceeded = false;
                 else d.InferenceSucceeded = false;
                 d.ExceptionType = ex.GetType().FullName;
-                d.ExceptionDetail = detail;
+                d.ExceptionDetail = ex switch
+                {
+                    OllamaHttpException httpDiagnostic => JsonSerializer.Serialize(new
+                    {
+                        httpDiagnostic.Diagnostic,
+                        innerExceptionType = httpDiagnostic.InnerException?.GetType().FullName
+                    }, FabricJson.Options),
+                    OllamaStreamException streamDiagnostic => JsonSerializer.Serialize(new
+                    {
+                        streamDiagnostic.FailureKind,
+                        streamDiagnostic.ProviderErrorKind,
+                        streamDiagnostic.ProviderErrorMessage,
+                        streamDiagnostic.ChunkDiagnostic,
+                        innerExceptionType = streamDiagnostic.InnerException?.GetType().FullName,
+                        innerExceptionMessage = streamDiagnostic.InnerException?.Message
+                    }, FabricJson.Options),
+                    _ => detail
+                };
             });
             System.Diagnostics.Trace.TraceWarning("AETHER Intelligence FallbackReason=AnswerFailed: {0}", detail);
             _audit.Record("Modellfallback: AnswerFailed", PlatformJson.Hash(new { detail }));
@@ -361,6 +570,15 @@ public sealed class AetherIntelligenceHost
             assistant = await new AetherAssistant(_scheduler).AnswerAsync(input, allowed.Select(t => t.Id).ToImmutableArray(),
                 facts, citations, fallback.Model, fallback.Provider, "Antwortvalidierung fehlgeschlagen; modellloser Rückfall.", mode, token,
                 progress).ConfigureAwait(false);
+            if (ex is FabricRuntimeTimeoutException or OperationCanceledException)
+                assistant = assistant with
+                {
+                    Answer = assistant.Answer with
+                    {
+                        Summary = "Die lokale KI hat nicht rechtzeitig geantwortet. AETHER wertet deshalb die aktuellen Systemdaten direkt aus. " +
+                            assistant.Answer.Summary
+                    }
+                };
             modelId = fallback.Model.Id;
             modelFallbackReason = fallbackReason;
         }
@@ -383,6 +601,12 @@ public sealed class AetherIntelligenceHost
         {
             d.FinalProvider = assistant.Provider;
             d.RealModel = assistant.RealModel;
+            d.AnswerUseful = !assistant.Answer.Summary.Contains("keine aktuellen", StringComparison.OrdinalIgnoreCase) &&
+                !assistant.Answer.Summary.Contains("nicht erfolgreich abgeschlossen", StringComparison.OrdinalIgnoreCase) &&
+                assistant.Answer.Findings.Length > 0;
+            d.VisibleAnswerCharacters = assistant.Answer.Summary.Length +
+                assistant.Answer.Findings.Sum(finding => finding.Text.Length) +
+                assistant.Answer.Recommendations.Sum(text => text.Length);
             if (!assistant.RealModel && d.FallbackReason is null)
                 d.FallbackReason = "AutomaticSelectionDenied";
         });

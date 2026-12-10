@@ -9,6 +9,8 @@ public sealed record WingetRow(string Name, string Id, string Version, string Av
     public string ActionableDisplay => Actionable ? "ja" : "nein / ID unvollständig";
 }
 
+internal sealed record ParsedPackageTable(IReadOnlyList<WingetRow> Rows, bool HasHeader);
+
 public static partial class PackageCenter
 {
     internal sealed record ObservedPackages(string Kind, DateTimeOffset Observed, IReadOnlyList<WingetRow> Rows, bool Truncated);
@@ -65,9 +67,12 @@ public static partial class PackageCenter
 
     // winget-Tabellen sind konsolenbreiten-orientiert: Spaltenstarts kommen aus der Kopfzeile.
     // Zeilen mit Sonderbreitenzeichen koennen verschoben sein; unplausible IDs bleiben nicht aktionierbar.
-    public static List<WingetRow> ParseTable(string output)
+    public static List<WingetRow> ParseTable(string output) => ParseTableWithStatus(output).Rows.ToList();
+
+    internal static ParsedPackageTable ParseTableWithStatus(string output)
     {
         var rows = new List<WingetRow>();
+        var hasHeader = false;
         var lines = output.Replace("\r", "").Split('\n')
             .Select(l => new string(l.Where(c => !char.IsControl(c)).ToArray())).ToArray();
         for (var i = 0; i + 1 < lines.Length; i++)
@@ -78,6 +83,7 @@ public static partial class PackageCenter
             var id = columns.FindIndex(m => m.Value is "Id" or "ID");
             var version = columns.FindIndex(m => m.Value is "Version");
             if (id < 0 || version < 0 || columns.Count < 2) continue;
+            hasHeader = true;
             var available = columns.FindIndex(m => m.Value is "Verfuegbar" or "Verfügbar" or "Available");
             var source = columns.FindIndex(m => m.Value is "Quelle" or "Source");
             for (var j = i + 2; j < lines.Length && lines[j].Trim().Length > 0; j++)
@@ -95,6 +101,35 @@ public static partial class PackageCenter
             }
             break;
         }
-        return rows;
+        return new(rows, hasHeader);
+    }
+
+    internal static bool IsKnownEmptyResult(string output)
+    {
+        var normalized = output.ToLowerInvariant();
+        return new[]
+        {
+            "keine passenden einträge",
+            "keine passenden pakete",
+            "keine verfügbaren updates",
+            "es wurden keine installierten pakete gefunden",
+            "no installed package found",
+            "no package found matching",
+            "no applicable upgrade found",
+            "no available upgrade found",
+            "no upgrades available",
+            "no updates available"
+        }.Any(normalized.Contains);
+    }
+
+    internal static bool IsWingetUnavailable(CommandResult result)
+    {
+        if (result.ExitCode == 0) return false;
+        var diagnostic = result.Output + "\n" + result.Error;
+        return diagnostic.Contains("winget", StringComparison.OrdinalIgnoreCase) &&
+            (diagnostic.Contains("not recognized", StringComparison.OrdinalIgnoreCase) ||
+             diagnostic.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
+             diagnostic.Contains("could not be found", StringComparison.OrdinalIgnoreCase) ||
+             diagnostic.Contains("cannot find", StringComparison.OrdinalIgnoreCase));
     }
 }

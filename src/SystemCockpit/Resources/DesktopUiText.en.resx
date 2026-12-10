@@ -257,9 +257,9 @@ Port 0 may indicate missing/undecoded transport data. 128-byte capture: no compl
   <data name="Sidebar.BehaviorFailed"><value>xBar window behavior failed: {0}</value></data>
   <data name="Sidebar.SaveFailed"><value>Could not save xBar setting: {0}</value></data>
   <data name="Gadget.Drag"><value>AETHER / DRAG</value></data>
-  <data name="Gadget.Opacity"><value>This gadget's opacity</value></data>
-  <data name="Gadget.PositionFailed"><value>Gadget position not saved</value></data>
-  <data name="Gadget.MoveFailed"><value>Could not move gadget</value></data>
+  <data name="Gadget.Opacity"><value>This xBar module's opacity</value></data>
+  <data name="Gadget.PositionFailed"><value>xBar module position not saved</value></data>
+  <data name="Gadget.MoveFailed"><value>Could not move xBar module</value></data>
   <data name="FirstRun.Eula" xml:space="preserve"><value>END-USER LICENSE AGREEMENT (EULA) - AETHER System Control
 
 1. Publisher and free availability
@@ -305,7 +305,7 @@ The software uses LibreHardwareMonitor (MPL 2.0), smartmontools
 The included license and provenance notices continue to apply.
 
 7. Desktop, capture and uninstallation
-Gadgets and enabled background diagnostics continue running after the
+xBar modules and enabled background diagnostics continue running after the
 main window is hidden. Exit completely using the tray.
 Logon startup and automatic capture require separate consent.
 Npcap is installed and licensed separately and is not included.
@@ -429,6 +429,9 @@ Otherwise the software exits.</value></data>
   <data name="Managed.network-status.Name"><value>Read adapters, IP, DNS and routes</value></data>
   <data name="Managed.event-errors.Name"><value>System/application errors: bounded history</value></data>
   <data name="Managed.defender-status.Name"><value>Defender protection status – no changes</value></data>
+  <data name="Managed.defender-threats.Name"><value>Read Defender threat detections</value></data>
+  <data name="Managed.defender-security-events.Name"><value>Correlate Defender security events</value></data>
+  <data name="Managed.defender-quick-scan.Name"><value>Microsoft Defender quick scan</value></data>
   <data name="Managed.bitlocker-status.Name"><value>BitLocker status – no recovery keys</value></data>
   <data name="Managed.boot-config.Name"><value>Read boot configuration – no editing</value></data>
   <data name="Managed.power-status.Name"><value>Power scheme and available sleep states</value></data>
@@ -457,6 +460,7 @@ Otherwise the software exits.</value></data>
   <data name="Managed.Risk.Inventory"><value>READ-ONLY: bounded inventory including app/device/process data and events; contains sensitive data. Missing areas remain unknown.</value></data>
   <data name="Managed.Risk.BitLocker"><value>READ-ONLY: volume/encryption status, no keys; module and edition must be supported.</value></data>
   <data name="Managed.Risk.Defender"><value>READ-ONLY: Defender module may be missing; passive/disabled status is not a general security assessment.</value></data>
+  <data name="Managed.Risk.DefenderScan"><value>CHANGES AFTER CONFIRMATION: Microsoft Defender may handle detected threats according to the existing Windows policy; not proof that malware is absent.</value></data>
   <data name="Managed.Risk.Etw"><value>READ-ONLY: logman lists sessions/providers; no capture is started, output may be truncated.</value></data>
   <data name="Managed.Risk.Power"><value>READ-ONLY: no power scheme changes; sleep states depend on firmware/drivers.</value></data>
   <data name="Managed.Risk.Boot"><value>READ-ONLY: BCDEdit reads the current boot entry; no boot changes, privileges required.</value></data>
@@ -1119,8 +1123,8 @@ Current administrator account / Negotiate. No changes or WinRM setup. Collected 
   <data name="Settings.CmosMinimum"><value>CMOS minimum</value></data>
   <data name="Settings.AppOpacity"><value>Application opacity</value></data>
   <data name="Settings.SidebarOpacity"><value>Bar opacity</value></data>
-  <data name="Settings.GadgetOpacity"><value>Gadget opacity</value></data>
-  <data name="Settings.GadgetLayout"><value>Invalid gadget position or opacity.</value></data>
+  <data name="Settings.GadgetOpacity"><value>xBar module opacity</value></data>
+  <data name="Settings.GadgetLayout"><value>Invalid xBar module position or opacity.</value></data>
   <data name="Settings.CaptureDevice"><value>Invalid capture device.</value></data>
   <data name="Settings.NetworkThresholds"><value>Network alert thresholds must be from 5 to 10000.</value></data>
   <data name="Settings.CaptureInterface"><value>Automatic capture requires a selected Npcap interface.</value></data>
@@ -1348,7 +1352,13 @@ Selected entries, or the loaded list if none selected. Not a complete software b
   <data name="Package.ListInstalled" xml:space="preserve"><value>Package center / installed packages</value></data>
   <data name="Package.ListUpdates" xml:space="preserve"><value>Package center / available updates</value></data>
   <data name="Package.Search" xml:space="preserve"><value>Package center / search</value></data>
+  <data name="Package.WingetUnavailable" xml:space="preserve"><value>WinGet is unavailable or could not be started: {0}</value></data>
   <data name="Package.NativeExit" xml:space="preserve"><value>WinGet exit {0}. STDERR appears above.</value></data>
+  <data name="Package.ParserFailed" xml:space="preserve"><value>WinGet output could not be reliably read as a package list: {0}. The previous list is retained.</value></data>
+  <data name="Package.ParserTruncated" xml:space="preserve"><value>WinGet output was truncated. The previous package list remains unchanged.</value></data>
+  <data name="Package.ParserEmpty" xml:space="preserve"><value>empty WinGet output</value></data>
+  <data name="Package.RefreshFailed" xml:space="preserve"><value>The package action ended, but the package list could not be refreshed: {0}. Reload before further actions.</value></data>
+  <data name="Package.UiCommitFailed" xml:space="preserve"><value>Package Center UI commit failed ({0}): {1}. This is a UI update failure, not a WinGet failure.</value></data>
   <data name="Package.Loaded" xml:space="preserve"><value>{0} entries loaded | {1} without an unambiguous readable ID (not actionable).</value></data>
   <data name="Package.UpdateListOnly" xml:space="preserve"><value> Update all uses exactly this list.</value></data>
   <data name="Package.TableParsed" xml:space="preserve"><value>{0} table rows detected. Entries with truncated IDs deliberately remain non-actionable.</value></data>

@@ -34,13 +34,37 @@ public sealed record CreateReportRequest
     public required JsonElement Report { get; init; }
 }
 
+#pragma warning disable CS1591
+/// <summary>Submits one bounded, idempotent health escalation from an approved AETHER device.</summary>
+public sealed record CreateHealthCaseRequest
+{
+    /// <summary>Stable client delivery key used to prevent duplicate server records.</summary>
+    [Required, StringLength(512)] public required string DeliveryKey { get; init; }
+    /// <summary>Stable local Guardian case identifier.</summary>
+    [Required, StringLength(96)] public required string CaseId { get; init; }
+    /// <summary>Time at which the local health snapshot was captured.</summary>
+    [Required] public required DateTimeOffset CapturedAt { get; init; }
+    /// <summary>Normalized health category.</summary>
+    [Required, StringLength(64)] public required string Category { get; init; }
+    /// <summary>Normalized severity.</summary>
+    [Required, StringLength(32)] public required string Severity { get; init; }
+    /// <summary>Bounded JSON case package containing evidence, action and effect summaries.</summary>
+    [Required] public required JsonElement Payload { get; init; }
+}
+
+/// <summary>Confirms durable storage of a health escalation and whether it reused a prior delivery.</summary>
+public sealed record HealthCaseAcknowledgement(
+    string DeliveryKey, string CaseId, Guid ReportId, DateTimeOffset ReceivedAt, bool Duplicate);
+#pragma warning restore CS1591
+
 /// <summary>Identifies a stored report and its ingestion time.</summary>
 public sealed record ReportMetadataResponse(
     Guid ReportId,
     Guid DeviceId,
     DateTimeOffset CapturedAt,
     DateTimeOffset ReceivedAt,
-    long SizeBytes);
+    long SizeBytes,
+    string? DeliveryKey = null);
 
 /// <summary>Represents one enrolled cockpit and its latest central report status.</summary>
 public sealed record DeviceResponse(

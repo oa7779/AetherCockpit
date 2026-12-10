@@ -7,7 +7,7 @@
   <data name="App.AdminRequired.Body" xml:space="preserve"><value>AETHER benötigt Administratorrechte. Bitte die Windows-UAC-Abfrage beim Programmstart freigeben.</value></data>
   <data name="App.AdminRequired.Title" xml:space="preserve"><value>AETHER / Administratorrechte erforderlich</value></data>
   <data name="Desktop.Settings.Title" xml:space="preserve"><value>AETHER / Desktop, Transparenz und Einstellungen</value></data>
-  <data name="Desktop.Settings.Header" xml:space="preserve"><value>DESKTOP / GADGETS</value></data>
+  <data name="Desktop.Settings.Header" xml:space="preserve"><value>DESKTOP / XBAR</value></data>
   <data name="Desktop.Settings.Appearance" xml:space="preserve"><value>FENSTEROBERFLÄCHE UND SPRACHE</value></data>
   <data name="Desktop.Settings.Copyright" xml:space="preserve"><value>Copyright (c) 2026 Olaf Weins</value></data>
   <data name="Desktop.Settings.BackgroundDescription" xml:space="preserve"><value>Windows-Ereignisse, Geräte, Adapter, installierte Apps und Treiber alle 30 Minuten lesend prüfen. Der neueste Bericht bleibt lokal. Es werden keine Reparaturen ausgeführt. Bei Windows-Anmeldung läuft die Prüfung nur, wenn die separat genehmigte AETHER-Autostart-Aufgabe eingerichtet ist.</value></data>
@@ -28,17 +28,17 @@
   <data name="Desktop.Settings.Opacity" xml:space="preserve"><value>Deckkraft 20–100 %</value></data>
   <data name="Desktop.Settings.MainWindow" xml:space="preserve"><value>Hauptfenster</value></data>
   <data name="Desktop.Settings.XBar" xml:space="preserve"><value>xBar</value></data>
-  <data name="Desktop.Settings.Gadgets" xml:space="preserve"><value>Alle Gadgets (einzeln auch am Gadget regelbar)</value></data>
-  <data name="Desktop.Settings.GadgetsEnabled" xml:space="preserve"><value>Desktop-Gadgets anzeigen (unabhängig vom Hauptfenster)</value></data>
+  <data name="Desktop.Settings.Gadgets" xml:space="preserve"><value>xBar-Module (auch direkt in der xBar regelbar)</value></data>
+  <data name="Desktop.Settings.GadgetsEnabled" xml:space="preserve"><value>xBar-Module anzeigen (unabhängig vom Hauptfenster)</value></data>
   <data name="Desktop.Settings.BackgroundDiagnostics" xml:space="preserve"><value>Hintergrunddiagnose aktivieren / alle 30 Minuten</value></data>
-  <data name="Desktop.Settings.WidgetParameters" xml:space="preserve"><value>PARAMETER / für Gadgets und xBar</value></data>
+  <data name="Desktop.Settings.WidgetParameters" xml:space="preserve"><value>PARAMETER / xBar-Module</value></data>
   <data name="Desktop.Settings.Cpu" xml:space="preserve"><value>CPU</value></data>
   <data name="Desktop.Settings.Memory" xml:space="preserve"><value>RAM</value></data>
   <data name="Desktop.Settings.Gpu" xml:space="preserve"><value>GPU</value></data>
   <data name="Desktop.Settings.Temperatures" xml:space="preserve"><value>Temperaturen: CPU, GPU, SSD</value></data>
   <data name="Desktop.Settings.Network" xml:space="preserve"><value>Netzwerk: Herunterladen / Hochladen</value></data>
   <data name="Desktop.Settings.Drives" xml:space="preserve"><value>Laufwerke: Belegt-/Frei-Torten</value></data>
-  <data name="Desktop.Settings.GadgetHelp" xml:space="preserve"><value>Am Gadget-Titel ziehen. Position und Deckkraft werden gespeichert. Minimieren, Wiederherstellen und Beenden über das AETHER-Symbol bei der Uhr.</value></data>
+  <data name="Desktop.Settings.GadgetHelp" xml:space="preserve"><value>xBar am Titel anheften oder loslösen. Position, Monitor und Deckkraft werden gespeichert. Minimieren, Wiederherstellen und Beenden über das AETHER-Symbol bei der Uhr.</value></data>
   <data name="Desktop.Settings.NetworkButton" xml:space="preserve"><value>Netzwerküberwachung / Npcap / Alarme</value></data>
   <data name="Desktop.Settings.ChangesSaved" xml:space="preserve"><value>Änderungen werden sofort lokal gespeichert. Autostart-Aufgabe nur über das installierte Setup einrichten oder entfernen.</value></data>
   <data name="Skin.Retro" xml:space="preserve"><value>Retro-Neon (Original)</value></data>
@@ -108,10 +108,10 @@
   <data name="Tray.Open" xml:space="preserve"><value>AETHER öffnen</value></data>
   <data name="Tray.Settings" xml:space="preserve"><value>Desktop / Transparenz / Parameter</value></data>
   <data name="Tray.Network" xml:space="preserve"><value>Netzwerküberwachung</value></data>
-  <data name="Tray.GadgetsToggle" xml:space="preserve"><value>Gadgets minimieren / wiederherstellen</value></data>
-  <data name="Tray.GadgetsClose" xml:space="preserve"><value>Gadgets schließen</value></data>
+  <data name="Tray.GadgetsToggle" xml:space="preserve"><value>xBar minimieren / wiederherstellen</value></data>
+  <data name="Tray.GadgetsClose" xml:space="preserve"><value>xBar-Module schließen</value></data>
   <data name="Tray.Exit" xml:space="preserve"><value>AETHER vollständig beenden</value></data>
-  <data name="Tray.GadgetsDisabled" xml:space="preserve"><value>Desktop-Gadgets deaktiviert: {0} In Einstellungen erneut aktivierbar.</value></data>
+  <data name="Tray.GadgetsDisabled" xml:space="preserve"><value>xBar-Module deaktiviert: {0} In Einstellungen erneut aktivierbar.</value></data>
   <data name="Tray.NetworkNotice" xml:space="preserve"><value>AETHER / Netzwerkhinweis</value></data>
   <data name="Tray.DiagnosticsNotice" xml:space="preserve"><value>AETHER / Hintergrunddiagnose</value></data>
   <data name="Safety.RestartNow.Title" xml:space="preserve"><value>Neustart bestätigen</value></data>

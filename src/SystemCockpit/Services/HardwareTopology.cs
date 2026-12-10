@@ -15,7 +15,7 @@ public static class HardwareTopology
     {
         (string Key, string Title, string Color)[] groups =
         [
-            ("cpu", "CPU / PROCESSOR", "#39FF68"), ("ram", "RAM / MEMORY BANKS", "#FFCE54"),
+            ("cpu", "CPU / PROCESSOR", AetherActivityPalette.CpuHex), ("ram", "RAM / MEMORY BANKS", "#FFCE54"),
             ("gpu", "GPU / VIDEO", "#F56AFF"), ("monitor", "SCREENS / DESKTOP", "#66D9FF"),
             ("controller", "CONTROLLER / CHIPSET", "#32D5FF"),
             ("network", "NETZWERK / INTERNET", "#24FFE3"), ("usb", "USB / EXTERNAL I/O", "#FFB86C"),

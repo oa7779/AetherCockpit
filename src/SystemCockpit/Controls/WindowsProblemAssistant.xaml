@@ -1,0 +1,138 @@
+<UserControl x:Class="SystemCockpit.Controls.WindowsProblemAssistant"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:controls="clr-namespace:SystemCockpit.Controls"
+ Background="{DynamicResource SceneBackdrop}" Foreground="{DynamicResource ModernTextPrimary}">
+ <UserControl.Resources>
+  <Style TargetType="TextBlock" BasedOn="{StaticResource AetherBodyText}">
+   <Setter Property="Margin" Value="0,4"/>
+  </Style>
+ </UserControl.Resources>
+ <ScrollViewer x:Name="AssistantViewport" VerticalScrollBarVisibility="Auto"
+               HorizontalScrollBarVisibility="Disabled">
+ <Grid Margin="12">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+   <RowDefinition Height="*" MaxHeight="520"/><RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <StackPanel>
+   <TextBlock x:Name="TitleText" Text="Windows ist langsam oder reagiert nicht richtig"
+              Style="{StaticResource AetherPageTitle}"/>
+   <TextBlock x:Name="IntroText" Text="AETHER beobachtet zuerst, ordnet die Befunde ein und schlägt nur nötige nächste Prüfungen vor. Es werden bei der Sofortdiagnose keine Windows-Einstellungen verändert."
+              Foreground="{DynamicResource ModernTextSecondary}"/>
+   <StackPanel Margin="0,8,0,0" MaxWidth="760" HorizontalAlignment="Left">
+    <TextBlock Text="Mein Problem" FontWeight="SemiBold"/>
+    <ComboBox x:Name="ProblemSelector" MinWidth="420" MaxWidth="620"
+              SelectionChanged="ProblemChanged" AutomationProperties.Name="Problemkategorie auswählen"
+              TabIndex="1"/>
+   </StackPanel>
+   <StackPanel x:Name="ContextPanel" Margin="0,6,0,0" Visibility="Collapsed">
+    <TextBlock x:Name="ContextLabel" FontWeight="SemiBold"/>
+    <TextBox x:Name="ContextInput" AutomationProperties.Name="Programmname oder sichtbares Symptom"
+             Padding="8" Margin="0,3,0,0" TabIndex="2"/>
+   </StackPanel>
+   <Expander Header="? Hilfe" Margin="0,6,0,0" TabIndex="3">
+    <TextBlock x:Name="HelpText" Text="Der Assistent nutzt vorhandene AETHER-Messungen und begrenzte Windows-Prüfverträge. Administratorrechte sind für DISM- und SFC-Prüfungen erforderlich. Reparatur-, Neustart- und Löschaktionen werden hier nicht automatisch ausgeführt."/>
+   </Expander>
+   <Border HorizontalAlignment="Right" Margin="0,6,0,0"
+           x:Name="OutcomeBorder" Padding="10,5" CornerRadius="4" Background="#20342C"
+           BorderBrush="#39FF68" BorderThickness="1" Visibility="Collapsed">
+    <TextBlock x:Name="OutcomeText" FontWeight="SemiBold" Foreground="#7BFFA6"/>
+   </Border>
+  </StackPanel>
+  <Border x:Name="ProgressPanel" Grid.Row="1" Style="{StaticResource StatusPanel}" Margin="0,10,0,0" Padding="12">
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
+    <StackPanel>
+     <TextBlock x:Name="StepLabel" Text="Schritt 0 – Bereit für die Sofortdiagnose"
+                FontSize="16" FontWeight="SemiBold"
+                AutomationProperties.LiveSetting="Assertive"
+                AutomationProperties.Name="Assistentenstatus"/>
+     <ProgressBar x:Name="Progress" Height="10" Minimum="0" Maximum="6" Margin="0,8,0,0"
+                  Foreground="#24FFE3" Background="#263143" BorderThickness="0"/>
+     <TextBlock x:Name="ProgressDetail"
+                AutomationProperties.LiveSetting="Polite"
+                Text="AETHER liest begrenzte Systemdaten und wiederholt keine bereits vorhandene Messung."/>
+    </StackPanel>
+    <controls:AetherActivityVisual x:Name="ActivityVisual" Grid.Column="1" Margin="8,0,0,0"
+        MotionEnabled="{Binding MotionEnabled}"/>
+   </Grid>
+  </Border>
+  <WrapPanel x:Name="AssistantActions" Grid.Row="2" Margin="0,10,0,8" ItemHeight="38">
+   <Button x:Name="StartButton" Content="Windows jetzt untersuchen" Click="StartClicked"
+           Style="{StaticResource AetherPrimaryButton}" Margin="3" TabIndex="4"/>
+   <Button x:Name="DismButton" Content="Windows-Komponentenbestand prüfen" Click="DismClicked"
+           Style="{StaticResource AetherSecondaryButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="5"/>
+   <Button x:Name="DismRepairButton" Content="Belegte Komponentenschäden reparieren" Click="DismRepairClicked"
+           Style="{StaticResource AetherDangerButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="6"/>
+   <Button x:Name="SfcButton" Content="Systemdateien prüfen" Click="SfcClicked"
+           Style="{StaticResource AetherSecondaryButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="7"/>
+   <Button x:Name="SfcRepairButton" Content="Belegte Systemdateifehler reparieren" Click="SfcRepairClicked"
+           Style="{StaticResource AetherDangerButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="8"/>
+   <Button x:Name="DeviceButton" Content="Geräte- und Treiberstatus prüfen" Click="DeviceClicked"
+           Style="{StaticResource AetherSecondaryButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="9"/>
+   <Button x:Name="DnsRepairButton" Content="DNS-Clientcache gezielt leeren" Click="DnsRepairClicked"
+           Style="{StaticResource AetherDangerButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="10"/>
+   <Button x:Name="DefenderButton" Content="Microsoft Defender Schnellprüfung" Click="DefenderClicked"
+           Style="{StaticResource AetherSecondaryButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="11"/>
+   <Button x:Name="CleanupButton" Content="Temporäre Dateien sicher analysieren" Click="CleanupClicked"
+           Style="{StaticResource AetherSecondaryButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="12"/>
+   <Button x:Name="RestartButton" Content="Neustart bewusst planen" Click="RestartClicked"
+           Style="{StaticResource AetherDangerButton}" Margin="3" IsEnabled="False" Visibility="Collapsed" TabIndex="13"/>
+   <Button x:Name="CancelButton" Content="Abbrechen" Click="CancelClicked"
+           Style="{StaticResource AetherSecondaryButton}" Margin="3" IsEnabled="False"
+           Visibility="Collapsed" TabIndex="14"/>
+  </WrapPanel>
+  <Grid x:Name="ResultPanels" Grid.Row="3" MinHeight="220">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="0.95*"/><ColumnDefinition Width="1.05*"/></Grid.ColumnDefinitions>
+   <Border Style="{StaticResource ResultPanel}" Padding="10" Margin="0,0,8,0">
+    <DockPanel>
+     <TextBlock DockPanel.Dock="Top" Text="ERGEBNIS" Foreground="{DynamicResource ModernAccent}" FontFamily="Consolas"/>
+     <ScrollViewer x:Name="FindingsScroll" VerticalScrollBarVisibility="Auto"
+                   HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,0">
+      <StackPanel>
+       <ItemsControl x:Name="Findings">
+        <ItemsControl.ItemTemplate><DataTemplate>
+         <Border Style="{StaticResource AssistantPanel}" Padding="10" Margin="0,4">
+          <StackPanel>
+           <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+           <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource ModernTextSecondary}"
+                      TextWrapping="Wrap"/>
+          </StackPanel>
+         </Border>
+        </DataTemplate></ItemsControl.ItemTemplate>
+       </ItemsControl>
+       <TextBlock x:Name="EmptyState" Text="Noch keine Diagnose. Wählen Sie „Windows jetzt untersuchen“, um zu beginnen."/>
+      </StackPanel>
+     </ScrollViewer>
+    </DockPanel>
+   </Border>
+   <Border Grid.Column="1" Style="{StaticResource ResultPanel}" Padding="10">
+    <DockPanel>
+     <TextBlock DockPanel.Dock="Top" Text="AETHER-ASSISTENTENKONSOLE"
+                Foreground="#7BFFA6" FontFamily="Consolas"/>
+     <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <TextBox x:Name="ConsoleOutput" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+               VerticalScrollBarVisibility="Auto" Background="#020504" Foreground="#83FFB0"
+               FontFamily="Consolas" Padding="10" AutomationProperties.Name="Assistentenstatus"/>
+      <Expander x:Name="TechnicalDetails" Grid.Row="1" Header="Technische Details anzeigen"
+                Margin="0,6,0,0" AutomationProperties.Name="Technische Details"
+                Expanded="TechnicalDetailsChanged" Collapsed="TechnicalDetailsChanged">
+       <ScrollViewer x:Name="TechnicalViewport" MaxHeight="220" VerticalScrollBarVisibility="Auto"
+                     Visibility="Collapsed">
+        <TextBlock x:Name="TechnicalConsole" FontFamily="Consolas"
+                   TextWrapping="Wrap" Foreground="{DynamicResource ModernTextSecondary}"
+                   AutomationProperties.Name="Technische Rohdaten"/>
+       </ScrollViewer>
+      </Expander>
+     </Grid>
+    </DockPanel>
+   </Border>
+  </Grid>
+  <TextBlock Grid.Row="4" x:Name="Footer" Margin="0,8,0,0"
+             Text="Keine Systemänderung. Ergebnis, Rechtebedarf und möglicher nächster Schritt werden nach jedem Prüfschritt angezeigt."
+             Foreground="{DynamicResource ModernTextSecondary}"/>
+ </Grid>
+ </ScrollViewer>
+</UserControl>

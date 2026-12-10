@@ -94,7 +94,7 @@ Hinweis: Anwendungsdurchsatz dieser einen Verbindung. WLAN, VPN, Auslastung und 
   <data name="FirstRun.Introduction" xml:space="preserve"><value>Deine Windows-Kommandozentrale für Hardwareüberwachung, Diagnose, Wartung und Systemverwaltung.</value></data>
   <data name="FirstRun.Features" xml:space="preserve"><value>WAS AETHER KANN</value></data>
   <data name="FirstRun.FeatureLive" xml:space="preserve"><value>- Live-Cockpit und xBar: CPU, RAM, GPU, Temperatur- und Netzwerkverläufe sowie Laufwerksbelegung.</value></data>
-  <data name="FirstRun.FeatureDesktop" xml:space="preserve"><value>- Desktop-Gadgets, Transparenzregler und Tray. X blendet das Hauptfenster aus; vollständig beenden im Tray-Menü.</value></data>
+  <data name="FirstRun.FeatureDesktop" xml:space="preserve"><value>- AETHER-xBar mit acht Einzelmodulen, Transparenzregler und Tray. X blendet das Hauptfenster aus; vollständig beenden im Tray-Menü.</value></data>
   <data name="FirstRun.FeatureNetwork" xml:space="preserve"><value>- Netzwerkalarme und begrenzte Paketmitschnitte mit eigener Freigabe. Npcap wird separat installiert und lizenziert.</value></data>
   <data name="FirstRun.FeatureSensors" xml:space="preserve"><value>- CPU-Kerngraphen, Sensor-Matrix, SMART-Diagnose und freizugebende Selbsttests.</value></data>
   <data name="FirstRun.FeatureRecording" xml:space="preserve"><value>- Messaufzeichnung, MIN/MAX/AVG und PresentMon-Framezeitauswertung.</value></data>
@@ -257,9 +257,9 @@ Port 0 kann fehlende/nicht dekodierte Transportdaten bedeuten. 128-Byte-Mitschni
   <data name="Sidebar.BehaviorFailed"><value>xBar-Fensterverhalten fehlgeschlagen: {0}</value></data>
   <data name="Sidebar.SaveFailed"><value>xBar-Einstellung konnte nicht gespeichert werden: {0}</value></data>
   <data name="Gadget.Drag"><value>AETHER / ZIEHEN</value></data>
-  <data name="Gadget.Opacity"><value>Deckkraft dieses Gadgets</value></data>
-  <data name="Gadget.PositionFailed"><value>Gadget-Position nicht gespeichert</value></data>
-  <data name="Gadget.MoveFailed"><value>Gadget konnte nicht verschoben werden</value></data>
+  <data name="Gadget.Opacity"><value>Deckkraft dieses xBar-Moduls</value></data>
+  <data name="Gadget.PositionFailed"><value>Position des xBar-Moduls nicht gespeichert</value></data>
+  <data name="Gadget.MoveFailed"><value>xBar-Modul konnte nicht verschoben werden</value></data>
   <data name="FirstRun.Eula" xml:space="preserve"><value>ENDNUTZER-LIZENZVEREINBARUNG (EULA) - AETHER System Control
 
 1. Herausgeber und Kostenfreiheit
@@ -306,7 +306,7 @@ Die Software nutzt LibreHardwareMonitor (MPL 2.0), smartmontools
 Die mitgelieferten Lizenz- und Herkunftshinweise gelten weiter.
 
 7. Desktop, Mitschnitt und Deinstallation
-Gadgets und aktivierte Hintergrunddiagnose laufen nach Ausblenden
+xBar-Module und aktivierte Hintergrunddiagnose laufen nach Ausblenden
 des Hauptfensters weiter. Vollständig beenden über das Tray.
 Anmeldestart und automatischer Mitschnitt benötigen eigene Freigaben.
 Npcap wird separat installiert und lizenziert, nicht mitgeliefert.
@@ -344,11 +344,11 @@ und mit ihnen einverstanden zu sein. Andernfalls endet die Software.</value></da
   <data name="Navigation.Plans"><value>Wartungspläne &amp; Diagnose</value></data>
   <data name="Navigation.WindowsTools"><value>Windows-Werkzeuge ↗</value></data>
   <data name="Navigation.Packages"><value>Softwarepakete &amp; Updates ↗</value></data>
-  <data name="Navigation.SystemAdministration"><value>Systemverwaltung</value></data>
-  <data name="Navigation.Startup"><value>Autostart-Programme ↗</value></data>
-  <data name="Navigation.Jobs"><value>Auftragsstatus ↗</value></data>
+  <data name="Navigation.SystemAdministration"><value>System und Geräte verwalten</value></data>
+  <data name="Navigation.Startup"><value>Autostart prüfen ↗</value></data>
+  <data name="Navigation.Jobs"><value>Aufträge und Ergebnisse ↗</value></data>
   <data name="Navigation.Traces"><value>Explorer-Verlauf ↗</value></data>
-  <data name="Navigation.Keys"><value>Windows- und WLAN-Schlüssel ↗</value></data>
+  <data name="Navigation.Keys"><value>Gespeicherte Wiederherstellungsdaten ↗</value></data>
   <data name="Navigation.HelpSearch"><value>Hilfe &amp; Funktion finden</value></data>
   <data name="Navigation.Parameters"><value>Einstellungen / Server ↗</value></data>
   <data name="Navigation.ExternalTooltip"><value>Öffnet das Modul in der Systemkontrolle; startet keine Aktion.</value></data>
@@ -430,6 +430,9 @@ und mit ihnen einverstanden zu sein. Andernfalls endet die Software.</value></da
   <data name="Managed.network-status.Name"><value>Adapter, IP, DNS und Routen lesen</value></data>
   <data name="Managed.event-errors.Name"><value>System-/Anwendungsfehler: begrenzter Verlauf</value></data>
   <data name="Managed.defender-status.Name"><value>Defender-Schutzstatus – keine Änderungen</value></data>
+  <data name="Managed.defender-threats.Name"><value>Defender-Bedrohungserkennungen lesen</value></data>
+  <data name="Managed.defender-security-events.Name"><value>Defender-Sicherheitsereignisse korrelieren</value></data>
+  <data name="Managed.defender-quick-scan.Name"><value>Microsoft Defender Schnellprüfung</value></data>
   <data name="Managed.bitlocker-status.Name"><value>BitLocker-Status – keine Wiederherstellungsschlüssel</value></data>
   <data name="Managed.boot-config.Name"><value>Bootkonfiguration lesen – keine Bearbeitung</value></data>
   <data name="Managed.power-status.Name"><value>Energieschema und verfügbare Schlafzustände</value></data>
@@ -458,6 +461,7 @@ und mit ihnen einverstanden zu sein. Andernfalls endet die Software.</value></da
   <data name="Managed.Risk.Inventory"><value>LESEND: begrenztes Inventar einschließlich App-/Geräte-/Prozessdaten und Ereignissen; enthält sensible Daten. Fehlende Bereiche bleiben unbekannt.</value></data>
   <data name="Managed.Risk.BitLocker"><value>LESEND: Volume-/Verschlüsselungsstatus, keine Schlüssel; Modul und Edition müssen unterstützt sein.</value></data>
   <data name="Managed.Risk.Defender"><value>LESEND: Defender-Modul kann fehlen; passiver/deaktivierter Status ist kein allgemeiner Sicherheitsnachweis.</value></data>
+  <data name="Managed.Risk.DefenderScan"><value>ÄNDERND NACH BESTÄTIGUNG: Microsoft Defender kann erkannte Bedrohungen nach bestehender Windows-Richtlinie behandeln; kein absoluter Malwareausschluss.</value></data>
   <data name="Managed.Risk.Etw"><value>LESEND: logman listet Sitzungen/Provider; kein Start eines Captures, Ausgabe kann gekürzt werden.</value></data>
   <data name="Managed.Risk.Power"><value>LESEND: keine Änderung am Energieschema; Schlafzustände hängen von Firmware/Treibern ab.</value></data>
   <data name="Managed.Risk.Boot"><value>LESEND: BCDEdit liest aktuellen Boot-Eintrag; keine Bootänderung, Rechte erforderlich.</value></data>
@@ -564,7 +568,7 @@ Jetzt ausführen?</value></data>
   <data name="Main.OverviewDetails"><value>Weitere Live-Messwerte und Detailansichten</value></data>
   <data name="Main.OverviewDetailsTip"><value>CPU-Kerne, Datenträger, Sensoren, Prozessdetails, Ereignisse und Datenerfassung ausklappen.</value></data>
   <data name="Main.Desktop"><value>Darstellung / Desktop</value></data>
-  <data name="Main.DesktopTip"><value>Tag-/Nachtmodus, Transparenz, Gadgets und Hintergrunddiagnose einstellen.</value></data>
+  <data name="Main.DesktopTip"><value>Tag-/Nachtmodus, Transparenz, xBar-Module und Hintergrunddiagnose einstellen.</value></data>
   <data name="Main.Motion"><value>Scanner-Animation</value></data>
   <data name="Main.MotionTip"><value>Scanner, Neon-Energiepfade und Pulsieren ein/aus. Statisches Neon bleibt sichtbar; Windows-Animationseinstellungen werden beachtet.</value></data>
   <data name="Main.ModernMotion"><value>Animation</value></data>
@@ -1120,8 +1124,8 @@ Aktuelles Admin-Konto / Negotiate. Keine Änderungen, keine WinRM-Einrichtung. E
   <data name="Settings.CmosMinimum"><value>CMOS-Minimum</value></data>
   <data name="Settings.AppOpacity"><value>App-Deckkraft</value></data>
   <data name="Settings.SidebarOpacity"><value>Leisten-Deckkraft</value></data>
-  <data name="Settings.GadgetOpacity"><value>Gadget-Deckkraft</value></data>
-  <data name="Settings.GadgetLayout"><value>Ungültige Gadget-Position oder Deckkraft.</value></data>
+  <data name="Settings.GadgetOpacity"><value>Anzeige-Deckkraft</value></data>
+  <data name="Settings.GadgetLayout"><value>Ungültige Anzeige-Position oder Deckkraft.</value></data>
   <data name="Settings.CaptureDevice"><value>Ungültige Netzwerkschnittstelle für den Mitschnitt.</value></data>
   <data name="Settings.NetworkThresholds"><value>Netzwerk-Alarmschwellen: 5 bis 10000 erforderlich.</value></data>
   <data name="Settings.CaptureInterface"><value>Automatischer Mitschnitt erfordert eine ausgewählte Npcap-Schnittstelle.</value></data>
@@ -1349,7 +1353,13 @@ Auswahl, sonst geladene Liste. Kein vollständiges Softwarebackup, keine Install
   <data name="Package.ListInstalled" xml:space="preserve"><value>Paket-Center / installierte Pakete</value></data>
   <data name="Package.ListUpdates" xml:space="preserve"><value>Paket-Center / Updateangebot</value></data>
   <data name="Package.Search" xml:space="preserve"><value>Paket-Center / Suche</value></data>
+  <data name="Package.WingetUnavailable" xml:space="preserve"><value>WinGet ist nicht verfügbar oder konnte nicht gestartet werden: {0}</value></data>
   <data name="Package.NativeExit" xml:space="preserve"><value>WinGet Exit {0}. STDERR steht oben.</value></data>
+  <data name="Package.ParserFailed" xml:space="preserve"><value>WinGet-Ausgabe konnte nicht zuverlässig als Paketliste gelesen werden: {0}. Die bisherige Liste bleibt erhalten.</value></data>
+  <data name="Package.ParserTruncated" xml:space="preserve"><value>WinGet-Ausgabe wurde abgeschnitten. Die bisherige Paketliste bleibt unverändert.</value></data>
+  <data name="Package.ParserEmpty" xml:space="preserve"><value>leere WinGet-Ausgabe</value></data>
+  <data name="Package.RefreshFailed" xml:space="preserve"><value>Paketaktion beendet, aber die Paketliste konnte nicht aktualisiert werden: {0}. Vor weiteren Aktionen neu laden.</value></data>
+  <data name="Package.UiCommitFailed" xml:space="preserve"><value>Paket-Center-UI-Commit fehlgeschlagen ({0}): {1}. Der Fehler stammt aus der UI-Aktualisierung, nicht aus WinGet.</value></data>
   <data name="Package.Loaded" xml:space="preserve"><value>{0} Einträge geladen | {1} ohne eindeutig lesbare ID (nicht aktionierbar).</value></data>
   <data name="Package.UpdateListOnly" xml:space="preserve"><value> Alle aktualisieren nutzt genau diese Liste.</value></data>
   <data name="Package.TableParsed" xml:space="preserve"><value>{0} Tabellenzeilen erkannt. Einträge mit abgeschnittener ID bleiben bewusst ohne Aktion.</value></data>
@@ -1563,7 +1573,7 @@ Keine automatische Rechteerhöhung, keine Änderung von Defender oder Treiberspe
   <data name="Ui.CleanerFilter" xml:space="preserve"><value>Pfadfilter der Cache-Bereinigung</value></data>
   <data name="Ui.DataControl" xml:space="preserve"><value>DATENKONTROLLE</value></data>
   <data name="Ui.DiskManagement" xml:space="preserve"><value>Datenträgerverwaltung</value></data>
-  <data name="Ui.DesktopSettings" xml:space="preserve"><value>Desktop-Gadgets / Transparenz / Parameter</value></data>
+  <data name="Ui.DesktopSettings" xml:space="preserve"><value>Darstellung / Transparenz / Parameter</value></data>
   <data name="Ui.Services" xml:space="preserve"><value>Dienste</value></data>
   <data name="Ui.ServicesEmbedded" xml:space="preserve"><value>Dienste verwalten</value></data>
   <data name="Ui.EnrollmentCode" xml:space="preserve"><value>Einmaliger Zentralverwaltungs-Anmeldecode</value></data>

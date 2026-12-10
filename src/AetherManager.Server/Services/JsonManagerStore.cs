@@ -207,15 +207,24 @@ internal sealed class JsonManagerStore : IManagerStore
     }
 
     public async Task<ReportMetadataResponse> AddReportAsync(Guid deviceId, DateTimeOffset capturedAt,
-        JsonElement report, CancellationToken cancellationToken)
+        JsonElement report, CancellationToken cancellationToken, string? deliveryKey = null)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
             var now = DateTimeOffset.UtcNow;
+            if (deliveryKey is not null)
+            {
+                var existing = _reports.FirstOrDefault(item =>
+                    item.Metadata.DeviceId == deviceId &&
+                    string.Equals(item.Metadata.DeliveryKey, deliveryKey, StringComparison.Ordinal));
+                if (existing is not null)
+                    return existing.Metadata;
+            }
+
             var reportId = Guid.NewGuid();
             var bytes = JsonSerializer.SerializeToUtf8Bytes(report, JsonOptions);
-            var metadata = new ReportMetadataResponse(reportId, deviceId, capturedAt, now, bytes.LongLength);
+            var metadata = new ReportMetadataResponse(reportId, deviceId, capturedAt, now, bytes.LongLength, deliveryKey);
             var reportPath = Path.Combine(_reportDirectory, $"{reportId:N}.json");
             await WriteBytesAtomicallyAsync(reportPath, bytes, cancellationToken);
             _reports.Add(new StoredReport(metadata, reportPath));
@@ -232,6 +241,51 @@ internal sealed class JsonManagerStore : IManagerStore
         {
             _gate.Release();
         }
+    }
+
+    public async Task<(ReportMetadataResponse Metadata, bool Duplicate)> AddHealthCaseAsync(
+        Guid deviceId, DateTimeOffset capturedAt, JsonElement report, string deliveryKey,
+        CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var existing = _reports.FirstOrDefault(item =>
+                item.Metadata.DeviceId == deviceId &&
+                string.Equals(item.Metadata.DeliveryKey, deliveryKey, StringComparison.Ordinal));
+            if (existing is not null)
+                return (existing.Metadata, true);
+            var now = DateTimeOffset.UtcNow;
+            var reportId = Guid.NewGuid();
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(report, JsonOptions);
+            var metadata = new ReportMetadataResponse(reportId, deviceId, capturedAt, now, bytes.LongLength, deliveryKey);
+            var reportPath = Path.Combine(_reportDirectory, $"{reportId:N}.json");
+            await WriteBytesAtomicallyAsync(reportPath, bytes, cancellationToken);
+            var deviceIndex = _devices.FindIndex(device => device.Id == deviceId);
+            if (deviceIndex < 0)
+                throw new InvalidOperationException("Approved device disappeared while saving its health case.");
+            _reports.Add(new StoredReport(metadata, reportPath));
+            _devices[deviceIndex] = _devices[deviceIndex] with { LastReportAt = now };
+            await RemoveExpiredReportsAsync(now, cancellationToken);
+            try
+            {
+                await SaveReportsAsync(cancellationToken);
+            }
+            catch
+            {
+                _reports.RemoveAll(item => item.Metadata.ReportId == reportId);
+                throw;
+            }
+            try { await SaveDevicesAsync(cancellationToken); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning(
+                    "Health case {0} is durable; device LastReportAt update failed: {1}",
+                    metadata.ReportId, ex);
+            }
+            return (metadata, false);
+        }
+        finally { _gate.Release(); }
     }
 
     public async Task<ReportPage> GetReportsAsync(Guid? deviceId, int limit, int offset,

@@ -21,7 +21,10 @@ public sealed class HardwareIntelligenceReader
                 "Cockpit / bestehender Sensorpfad", DateTimeOffset.UtcNow,
                 "Noch keine Messung übernommen. Bestehenden Sensorzugriff im Cockpit aktivieren; hier wird kein Treiber geöffnet.")])];
         var queries = HardwareCimCatalog.Queries.Where(q => q.Class == category).ToArray();
-        var script = Script(queries, category);
+        var storageMode = category == HardwareClass.Storage
+            ? StorageDevicePolicy.ParseMode(CockpitSettings.Load().StorageMonitoringMode)
+            : StorageMonitoringMode.Automatic;
+        var script = Script(queries, category, storageMode: storageMode);
         var result = await AdminShell.RunAsync(script, TimeSpan.FromSeconds(90), token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (result.ExitCode != 0 || result.OutputTruncated)
@@ -60,7 +63,7 @@ public sealed class HardwareIntelligenceReader
         if (category == HardwareClass.Storage)
         {
             components = HardwareStorageProperties.Read(components, token).ToList();
-            components = (await HardwareStorageHealth.ReadAsync(components, token).ConfigureAwait(false)).ToList();
+            components = (await HardwareStorageHealth.ReadAsync(components, storageMode, token).ConfigureAwait(false)).ToList();
         }
         token.ThrowIfCancellationRequested();
         return components;
@@ -335,7 +338,8 @@ public sealed class HardwareIntelligenceReader
         }
     }
 
-    internal static string Script(HardwareQuery[] queries, HardwareClass category, bool includeSupplementalQueries = true)
+    internal static string Script(HardwareQuery[] queries, HardwareClass category,
+        bool includeSupplementalQueries = true, StorageMonitoringMode storageMode = StorageMonitoringMode.Automatic)
     {
         var spec = JsonSerializer.Serialize(queries.Select(q => new { q.Key, q.Namespace, q.CimClass, q.Filter, q.Identity,
             IncludePnp = category != HardwareClass.System,
@@ -447,7 +451,7 @@ public sealed class HardwareIntelligenceReader
                 }
             }
             """ + (includeSupplementalQueries && (category == HardwareClass.Firmware || category == HardwareClass.System) ? FirmwareScript : "") +
-            (includeSupplementalQueries && category == HardwareClass.Storage ? ReliabilityScript : "") +
+            (includeSupplementalQueries && category == HardwareClass.Storage ? ReliabilityScript(storageMode) : "") +
             "\nConvertTo-Json -InputObject @($results.ToArray()) -Depth 10 -Compress";
     }
 
@@ -468,12 +472,28 @@ public sealed class HardwareIntelligenceReader
         }
         """;
 
-    private const string ReliabilityScript = """
+    private static string ReliabilityScript(StorageMonitoringMode mode)
+    {
+        var psMode = mode.ToString();
+        return $$"""
 
         try {
             foreach($disk in @(Get-PhysicalDisk -ErrorAction Stop)){
                 $time=[DateTimeOffset]::UtcNow.ToString('o')
                 $target=IdentityOf $disk 'ObjectId'
+                $mode='{{psMode}}'
+                $bus=[int]$disk.BusType
+                $media=[int]$disk.MediaType
+                $name=[string]$disk.FriendlyName
+                $supportedBus=$bus -in @(7,9,10,11,17)
+                $supportedMedia=$media -in @(3,4,5)
+                $optical=$name -match '(?i)(CD|DVD|Blu[- ]?ray|Optical)'
+                $active=$mode -ne 'Disabled' -and $supportedBus -and $supportedMedia -and -not $optical
+                if($mode -eq 'InternalMassStorageOnly' -and $bus -eq 7){$active=$false}
+                if(-not $active){
+                    $results.Add(@{Key=('Extra:Reliability:'+$target);Timestamp=$time;Availability=3;Error='Nur passiv inventarisiert; keine aktive Storage-Health-Abfrage für dieses Gerät oder den gewählten Modus.';Rows=@(@{Key='Reliability';Name='Storage Reliability';Source='AETHER StorageDevicePolicy';Target=$target})})
+                    continue
+                }
                 try {
                     $counter=Get-StorageReliabilityCounter -PhysicalDisk $disk -ErrorAction Stop
                     $rows=@()
@@ -490,4 +510,5 @@ public sealed class HardwareIntelligenceReader
             $results.Add(@{Key='Extra:ReliabilityProvider';Timestamp=[DateTimeOffset]::UtcNow.ToString('o');Availability=(FailState $_);Error=('PhysicalDisk-Provider fehlgeschlagen (HRESULT 0x{0:X8})' -f $_.Exception.HResult);Rows=@(@{Key='ReliabilityProvider';Name='Storage Reliability';Source='Get-PhysicalDisk'})})
         }
         """;
+    }
 }

@@ -50,7 +50,28 @@ getrennt.
 - Ereignisse und Inventardaten sind Hinweise, keine alleinige
   Ursachendiagnose.
 - Erhöhte Windows-Rechte können für einzelne Funktionen erforderlich sein.
-  Sie erweitern nicht die Befugnisse des Intelligence-Modells.
+  Das Cockpit startet standardmäßig ohne Erhöhung. Ein separater
+  UAC-geschützter Maintenance Host akzeptiert ausschließlich die feste
+  Windows-Neustart-Action und verlangt nach dem UAC-Prompt eine zweite,
+  konkrete Bestätigung. Er führt keine vom Client gelieferten Befehle oder
+  Dateipfade aus. Andere bestehende administrative Werkzeuge bleiben
+  gesondert rechtegeschützt; die Einschränkung erweitert nicht die
+  Befugnisse des Intelligence-Modells. Der Host samt Einstiegspunkt,
+  Runtime-Metadaten und gemeinsamem Protokoll ist im Komponentenmanifest
+  SHA-256-gepinnt. Das ist lokales Entwicklungstrust, keine Release-Signatur;
+  ein signierter Release-Vertrauenspfad bleibt erforderlich und wird
+  andernfalls fail-closed abgewiesen. Beim verifizierten Uninstall werden nur
+  bekannte Replay-Ledger-, Lock- und GUID-Tempdateien in den dedizierten
+  AETHER-ProgramData-Maintenance-Verzeichnissen entfernt.
+- Der separate Maintenance Service verwendet das virtuelle Konto
+  `NT SERVICE\AetherMaintenanceService`, eine feste lokale Pipe und eine
+  begrenzte Health-/Recovery-Allowlist. Seine einzige Schreibaktion betrifft
+  den eigenen isolierten Runtime-Worker; Windows Update, Treiber, Netzwerk-,
+  Firewall-, Defender- und Neustartaktionen sind nicht Teil dieses Vertrags.
+  Guardian-Recovery bleibt an die bestehende lokale Approval-Policy gebunden.
+  Die Paket-/Lifecycle-Integration ist noch nicht durch einen kontrollierten
+  SCM-/IPC-Host-Smoke verifiziert und bleibt daher `BLOCKED / NOT SHIPPED`;
+  Development-Trust ist keine Release-Signatur.
 - Beta-Software ersetzt weder Windows-Sicherheitsmaßnahmen noch
   Administrations- und Datensicherungsvorgaben.
 
