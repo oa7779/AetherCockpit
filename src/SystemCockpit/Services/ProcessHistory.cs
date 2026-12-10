@@ -3,7 +3,13 @@ using System.Runtime.CompilerServices;
 
 namespace SystemCockpit.Services;
 
-internal sealed record ProcessSample(DateTimeOffset Timestamp, double? Cpu, double? MemoryMb, double? ReadMiBs, double? WriteMiBs, bool Gap);
+internal sealed record ProcessSample(DateTimeOffset Timestamp, double? Cpu, double? MemoryMb,
+    double? ReadMiBs, double? WriteMiBs, bool Gap)
+{
+    internal int? HandleCount { get; init; }
+    internal int? ThreadCount { get; init; }
+    internal bool? WindowsNotResponding { get; init; }
+}
 internal sealed class ProcessRow(ProcessMetric current) : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -51,7 +57,13 @@ internal sealed class ProcessRow(ProcessMetric current) : INotifyPropertyChanged
     {
         Current = metric;
         Ended = false; EndedAt = null;
-        Samples.Enqueue(new(metric.ObservedAt, metric.CpuPercent, metric.MemoryMb, metric.ReadMbps, metric.WriteMbps, gap));
+        Samples.Enqueue(new ProcessSample(metric.ObservedAt, metric.CpuPercent, metric.MemoryMb,
+            metric.ReadMbps, metric.WriteMbps, gap)
+        {
+            HandleCount = metric.Handles,
+            ThreadCount = metric.Threads,
+            WindowsNotResponding = metric.WindowsNotResponding
+        });
         while (Samples.Count > 120) Samples.Dequeue();
         Notify();
     }

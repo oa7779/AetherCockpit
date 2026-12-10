@@ -4,24 +4,25 @@
              PreviewKeyDown="KeyPressed"
              Foreground="{DynamicResource ModernTextPrimary}">
     <UserControl.Resources>
-        <Style x:Key="GuardianPrimaryAction" TargetType="Button" BasedOn="{StaticResource NeonButton}">
+        <Style x:Key="GuardianPrimaryAction" TargetType="Button" BasedOn="{StaticResource AetherPrimaryButton}">
             <Setter Property="Padding" Value="12,7"/>
             <Setter Property="Margin" Value="3"/>
-            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="MinHeight" Value="38"/>
             <Setter Property="FontFamily" Value="Segoe UI"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource ModernAccent}"/>
         </Style>
-        <Style x:Key="GuardianSecondaryAction" TargetType="Button" BasedOn="{StaticResource NeonButton}">
+        <Style x:Key="GuardianSecondaryAction" TargetType="Button" BasedOn="{StaticResource AetherSecondaryButton}">
             <Setter Property="Padding" Value="9,5"/>
             <Setter Property="Margin" Value="3"/>
-            <Setter Property="MinHeight" Value="31"/>
+            <Setter Property="MinHeight" Value="34"/>
             <Setter Property="FontFamily" Value="Segoe UI"/>
             <Setter Property="FontSize" Value="12"/>
         </Style>
-        <Style x:Key="GuardianDangerAction" TargetType="Button" BasedOn="{StaticResource GuardianSecondaryAction}">
-            <Setter Property="BorderBrush" Value="#FF6B8C"/>
+        <Style x:Key="GuardianDangerAction" TargetType="Button" BasedOn="{StaticResource AetherDangerButton}">
+            <Setter Property="Padding" Value="9,5"/>
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="MinHeight" Value="34"/>
         </Style>
         <Style x:Key="GuardianContextAction" TargetType="Button" BasedOn="{StaticResource GuardianSecondaryAction}">
             <Setter Property="Padding" Value="8,4"/>
@@ -38,18 +39,31 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <StackPanel>
-                    <TextBlock Text="AETHER Guardian" FontSize="24" FontFamily="Consolas"
-                               Foreground="{DynamicResource ModernAccent}"/>
-                    <TextBlock Text="Lokale Wiederherstellung, kontrollierte Aktionen und Rückwege"
+                    <TextBlock Text="AETHER Guardian" Style="{StaticResource AetherPageTitle}" FontFamily="Segoe UI"/>
+                    <TextBlock Text="Überwacht, erklärt und schützt AETHER – mit vorheriger Freigabe für jede Änderung"
                                FontSize="14" Margin="0,3,0,9"
                                Foreground="{DynamicResource ModernTextSecondary}"/>
                     <Border Background="Transparent" BorderBrush="#352451" BorderThickness="0,0,0,1"
                             Padding="0,5,0,8">
                         <StackPanel>
                             <WrapPanel>
+                                <StackPanel Width="260" Margin="0,0,10,3">
+                                    <TextBlock Text="AETHER-WARTUNGSDIENST" FontSize="11"
+                                               Foreground="{DynamicResource ModernTextSecondary}"/>
+                                    <TextBlock x:Name="MaintenanceServiceState" Text="Noch nicht geprüft"
+                                               FontSize="14" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="MaintenanceServiceDetails" Text="Status wird lokal geprüft."
+                                               FontSize="11" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource ModernTextSecondary}"/>
+                                </StackPanel>
+                                <Button Content="AETHER Hilfe starten" Click="HelpClicked"
+                                        Style="{DynamicResource GuardianPrimaryAction}"
+                                        AutomationProperties.Name="AETHER Hilfe und Sofortdiagnose starten"
+                                        ToolTip="Erfasst fallrelevante lokale Daten und bereitet eine begrenzte Unterstützung an."/>
                                 <StackPanel Width="205" Margin="0,0,10,3">
                                     <TextBlock Text="GUARDIAN-STATUS" FontSize="11"
                                                Foreground="{DynamicResource ModernTextSecondary}"/>
@@ -74,7 +88,10 @@
                             </WrapPanel>
                             <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,6,0,0"
                                        AutomationProperties.LiveSetting="Polite"
-                                       Text="Guardian ist inaktiv. Keine automatische Systemaktion, Inventur oder ETW-Sitzung."/>
+                                       Text="Guardian beobachtet noch nicht. Wählen Sie unten „Jetzt prüfen“, um sichere Zustandsinformationen zu erfassen. Es wird dabei nichts am System geändert."/>
+                            <Expander Header="? Hilfe" Margin="0,6,0,0">
+                                <TextBlock Text="Guardian beobachtet AETHER und belegte Systemzustände. Kleine freigegebene AETHER-Probleme kann er bestätigen und kontrolliert beheben. Schwere oder unklare Fälle werden nicht experimentell verändert, sondern als Fall dokumentiert und bei vorhandener Zentralverwaltung eskaliert."/>
+                            </Expander>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -82,7 +99,66 @@
                 <Border Grid.Row="1" Background="Transparent" BorderBrush="#352451"
                         BorderThickness="0,0,0,1" Margin="0,8,0,0" Padding="0,7,0,9">
                     <StackPanel>
-                        <TextBlock Text="VORGANG" FontSize="12" FontFamily="Consolas"
+                        <TextBlock Text="WAS GUARDIAN FÜR SIE TUT" FontSize="14" FontFamily="Consolas"
+                                   Foreground="{DynamicResource ModernAccent}" Margin="0,0,0,6"/>
+                        <WrapPanel>
+                            <TextBlock Text="Gesamtzustand: " FontWeight="SemiBold"/>
+                            <TextBlock x:Name="OverallCaseState" Text="Wächterstatus wird erfasst." Margin="0,0,18,0"/>
+                            <TextBlock Text="Aktiv: " FontWeight="SemiBold"/>
+                            <TextBlock x:Name="ActiveCaseCount" Text="0" Margin="0,0,14,0"/>
+                            <TextBlock Text="Automatisch behoben: " FontWeight="SemiBold"/>
+                            <TextBlock x:Name="ResolvedCaseCount" Text="0" Margin="0,0,14,0"/>
+                            <TextBlock Text="Zustimmung: " FontWeight="SemiBold"/>
+                            <TextBlock x:Name="ApprovalCaseCount" Text="0" Margin="0,0,14,0"/>
+                            <TextBlock Text="Neustart ausstehend: " FontWeight="SemiBold"/>
+                            <TextBlock x:Name="RestartCaseCount" Text="0"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="NetworkQualitySummary" Text="Netzwerkqualität: noch keine Langzeitprobe."
+                                   TextWrapping="Wrap" Margin="0,4,0,0"
+                                   Foreground="{DynamicResource ModernTextSecondary}"/>
+                        <TextBlock x:Name="LongTermSummary" Text="Langzeitentwicklung: noch keine Zeitreihe."
+                                   TextWrapping="Wrap" Margin="0,2,0,5"
+                                   Foreground="{DynamicResource ModernTextSecondary}"/>
+                        <TextBlock x:Name="LastGuardianAction"
+                                   Text="Was hat Guardian zuletzt getan? Noch keine abgeschlossene Maßnahme."
+                                   TextWrapping="Wrap" Margin="0,0,0,7"/>
+                        <Border x:Name="GuardianCasesEmpty" Padding="16" Margin="0,4,0,0"
+                                Background="#111827" BorderBrush="#26384C" BorderThickness="1" CornerRadius="6">
+                            <StackPanel>
+                                <TextBlock Text="Keine offenen Guardian-Fälle" FontSize="17" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource ModernAccent}"/>
+                                <TextBlock Text="Guardian hat derzeit keine zusammenhängende Störung erkannt."
+                                           Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <DataGrid x:Name="GuardianCasesRows" Height="150" AutoGenerateColumns="False"
+                                  IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False"
+                                  SelectionMode="Single" SelectionChanged="GuardianCaseSelectionChanged"
+                                  Style="{DynamicResource NeonDataGrid}"
+                                  AutomationProperties.Name="Korrelierte Guardian-Fälle und Wirkung">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="160"/>
+                                <DataGridTextColumn Header="Zustand" Binding="{Binding State}" Width="145"/>
+                                <DataGridTextColumn Header="Schwere" Binding="{Binding Severity}" Width="90"/>
+                                <DataGridTextColumn Header="Letzter Befund" Binding="{Binding LastFinding}" Width="*"/>
+                                <DataGridTextColumn Header="Wiederholungen" Binding="{Binding Repeats}" Width="110"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <TextBox x:Name="GuardianCaseDetails" IsReadOnly="True" TextWrapping="Wrap"
+                                 AcceptsReturn="True" VerticalScrollBarVisibility="Auto" MaxHeight="180"
+                                 Margin="0,5,0,0" Padding="6" Style="{DynamicResource NeonTextBox}"
+                                 AutomationProperties.Name="Guardian-Fallbelege, Maßnahmen und Wirkung"/>
+                        <Button x:Name="ApproveRecoveryButton" Content="Vorgeschlagene AETHER-Reparatur lokal freigeben"
+                                Click="ApproveRecoveryClicked" Visibility="Collapsed"
+                                Style="{DynamicResource GuardianPrimaryAction}"
+                                AutomationProperties.Name="AETHER-Reparatur nach erneuter Prüfung lokal freigeben"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="2" Background="Transparent" BorderBrush="#352451"
+                        BorderThickness="0,0,0,1" Margin="0,8,0,0" Padding="0,7,0,9">
+                    <StackPanel>
+                        <TextBlock Text="DIAGNOSE UND WIEDERHERSTELLUNG" FontSize="12" FontFamily="Consolas"
                                    Foreground="{DynamicResource ModernAccent}" Margin="0,0,0,6"/>
                         <WrapPanel VerticalAlignment="Center">
                             <StackPanel Margin="0,0,8,0">
@@ -100,6 +176,8 @@
                                     <ComboBoxItem Content="Updateverlauf" Tag="Update Intelligence"/>
                                     <ComboBoxItem Content="Treiberstatus" Tag="Driver Guard"/>
                                     <ComboBoxItem Content="Absturz- und Hangdiagnose" Tag="Crash Lab"/>
+                                    <ComboBoxItem Content="Langzeit- und Neustartdiagnose" Tag="Health Assessment"/>
+                                    <ComboBoxItem Content="Netzwerkqualität" Tag="Network Health"/>
                                     <ComboBoxItem Content="ETW-Tiefendiagnose" Tag="Deep Trace"/>
                                     <ComboBoxItem Content="Wartungsablauf" Tag="Maintenance Window"/>
                                     <ComboBoxItem Content="Sicherungs- und Supportpakete" Tag="Rescue Package"/>
@@ -137,7 +215,7 @@
                     </StackPanel>
                 </Border>
 
-                <Expander Grid.Row="2" x:Name="ActionsExpander"
+                <Expander Grid.Row="3" x:Name="ActionsExpander"
                           Header="Weitere Aktionen und technische Werkzeuge" IsExpanded="False" Margin="0,7,0,0"
                           ToolTip="Zusätzliche Aktionen erscheinen passend zum ausgewählten Guardian-Arbeitsbereich.">
                     <StackPanel Margin="4">
@@ -236,6 +314,19 @@
                                    FontFamily="Consolas" Foreground="{DynamicResource ModernTextSecondary}"
                                    Margin="0,5,0,2" Visibility="Collapsed"/>
                         <StackPanel x:Name="DiagnosticTools" Visibility="Collapsed">
+                            <Expander x:Name="NetworkTools" Header="Begrenzte Netzwerkqualitätsprobe"
+                                      IsExpanded="True" Visibility="Collapsed" Margin="0,3">
+                                <StackPanel>
+                                    <TextBlock Text="Prüft Adapter/Gateway, DNS und ein festes externes ICMP-Ziel. Optional kann ein eigener Host/IP verglichen werden. Keine Adapteränderung, kein Speedtest."
+                                               TextWrapping="Wrap" MaxWidth="720" Margin="4"/>
+                                    <WrapPanel>
+                                        <TextBox x:Name="NetworkTarget" Width="250" Height="36" Padding="7"
+                                                 Style="{DynamicResource NeonTextBox}"
+                                                 AutomationProperties.Name="Optionales Netzwerkprüfziel"
+                                                 ToolTip="Optionaler Hostname oder IP; eine DNS-Auflösung und ein begrenzter Ping. Keine Port- oder Inhaltsprüfung."/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
                             <WrapPanel x:Name="CrashTools" Visibility="Collapsed">
                                 <ComboBox x:Name="Crash" Width="300" Height="36" DisplayMemberPath="Title"
                                           SelectionChanged="FilterChanged"
@@ -363,7 +454,7 @@
                     </StackPanel>
                 </Expander>
 
-                <Border Grid.Row="3" Background="Transparent" BorderBrush="#352451"
+                <Border Grid.Row="4" Background="Transparent" BorderBrush="#352451"
                         BorderThickness="0,0,0,1" Margin="0,7,0,0" Padding="0,5,0,8">
                     <StackPanel>
                         <TextBlock Text="AKTIVE / LETZTE VORGÄNGE" FontSize="12" FontFamily="Consolas"
@@ -400,10 +491,10 @@
                     </StackPanel>
                 </Border>
 
-                <TextBlock Grid.Row="4" x:Name="DetailsSummary"
+                <TextBlock Grid.Row="5" x:Name="DetailsSummary"
                            Text="Vorgang auswählen, um seine Zusammenfassung anzuzeigen."
                            TextWrapping="Wrap" Margin="2,6" AutomationProperties.LiveSetting="Polite"/>
-                <Expander Grid.Row="5" x:Name="DetailsExpander"
+                <Expander Grid.Row="6" x:Name="DetailsExpander"
                           Header="Technische Details und Rohdaten (JSON)" IsExpanded="False" Margin="0,2,0,0"
                           ToolTip="Aufklappen, um gespeicherte Quellen, Identitäten, Prüfungen und technische JSON-Felder einzusehen."
                           AutomationProperties.Name="Technische Guardian-Details und JSON-Rohdaten">

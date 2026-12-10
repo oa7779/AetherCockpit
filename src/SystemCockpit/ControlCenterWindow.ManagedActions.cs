@@ -130,13 +130,17 @@ public partial class ControlCenterWindow
             if (!_model.Settings.ExpertMode || !UpdatePlanFresh(_updateSearchAt, DateTimeOffset.UtcNow))
                 throw new InvalidOperationException(DesktopUiText.Get("Update.PlanInvalid"));
             ClearUpdatePlan(DesktopUiText.Get("Update.PlanConsumed"));
-            var result = await ManagedActionRunner.RunUpdateAsync(selection, token);
-            if (result.ExitCode != 0 || result.Truncated)
-            {
-                AppendTerminal(result.Output);
-                throw new InvalidOperationException(DesktopUiText.Format("Update.InstallIncomplete", result.ExitCode, result.Truncated));
-            }
-            return result.Output;
+            var coordinator = ManagedActionCoordinator ??
+                throw new InvalidOperationException("Windows Update handler is not registered.");
+            var contract = AetherRepairCatalog.Create("windows.update.install", "Control Center",
+                offer.UpdateId.ToString("D"), "Locally reviewed exact update and EULA.",
+                selection);
+            var result = await coordinator.ExecuteAsync(contract,
+                new(AetherApprovalSource.LocalUser, SystemActions.IsAdmin(),
+                    AutomaticRepairEnabled: false, ServerRequested: false), token);
+            if (result.State != AetherManagedExecutionState.Completed)
+                throw new InvalidOperationException(result.Detail);
+            return result.Detail;
         }, DesktopUiText.Format("Update.InstallConsent", offer.Title, offer.UpdateId, offer.Revision, offer.EulaHash, offer.EulaText),
             admin: true, detailedConfirmation: true);
     }
@@ -156,6 +160,26 @@ public partial class ControlCenterWindow
     {
         if (ManagedActions.SelectedItem is not ManagedActionTool tool) return;
         var action = tool.Action;
+        if (action.Id == "dns-cache-clear")
+        {
+            var coordinator = ManagedActionCoordinator ??
+                throw new InvalidOperationException("DNS repair handler is not registered.");
+            var contract = AetherRepairCatalog.Create(actionId: "network.dns-cache-clear",
+                source: "Control Center", cause: "User selected DNS cache repair",
+                diagnosis: "Local user approved the fixed DNS cache repair action.");
+            await RunAsync(action.Name, async token =>
+            {
+                var result = await coordinator.ExecuteAsync(contract,
+                    new(AetherApprovalSource.LocalUser, SystemActions.IsAdmin(),
+                        AutomaticRepairEnabled: false, ServerRequested: false), token);
+                if (result.State != AetherManagedExecutionState.Completed)
+                    throw new InvalidOperationException(result.Detail);
+                return result.Detail;
+            }, warning: tool.Risk + DesktopUiText.Format("Managed.Prerequisites",
+                string.Join(", ", action.RequiredCommands), action.Script),
+                detailedConfirmation: true);
+            return;
+        }
         if (action.Id == "windows-update-search") { await SearchTypedUpdatesAsync(); return; }
         if (action.Id == "windows-update-install")
         {

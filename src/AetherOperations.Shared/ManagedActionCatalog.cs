@@ -11,7 +11,7 @@ public static class ManagedActionCatalog
             "Get-CimInstance", "Get-PnpDevice", "Get-NetAdapter", "Get-WinEvent", "Get-Service"),
         Read("dns-health", "DNS: Standardresolver mit konfigurierten Servern vergleichen", "Netzwerk", DnsHealthScript,
             "Resolve-DnsName", "Get-NetIPConfiguration"),
-        new("dns-cache-clear", "DNS-Clientcache leeren", "Netzwerk", true, true,
+        new("dns-cache-clear", "DNS-Clientcache leeren", "Netzwerk", true, false,
             "Clear-DnsClientCache -ErrorAction Stop; 'DNS-Cache geleert; erneute Diagnose erforderlich.'", ["Clear-DnsClientCache"]),
         Read("sfc-verify", "SFC /verifyonly – Systemdateien prüfen", "Windows", Native("sfc.exe", "/verifyonly"), "sfc.exe"),
         Read("dism-check", "DISM /CheckHealth – gespeicherten Befund prüfen", "Windows", Native("dism.exe", "/Online /Cleanup-Image /CheckHealth"), "dism.exe"),
@@ -34,7 +34,17 @@ public static class ManagedActionCatalog
         Read("event-errors", "System-/Anwendungsfehler: begrenzter Verlauf", "Ereignisse",
             "foreach($log in @('System','Application')) { try { Get-WinEvent -FilterHashtable @{LogName=$log;Level=1,2,3;StartTime=(Get-Date).AddDays(-7)} -MaxEvents 100 -ErrorAction Stop | Select-Object TimeCreated,Id,ProviderName,LevelDisplayName,Message | Format-List } catch { if($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*'){\"$log : keine passenden Ereignisse\"}else{throw} } }", "Get-WinEvent"),
         Read("defender-status", "Defender-Schutzstatus – keine Änderungen", "Sicherheit",
-            "Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,QuickScanEndTime,FullScanEndTime | Format-List", "Get-MpComputerStatus"),
+            "$s=Get-MpComputerStatus -ErrorAction Stop; $policy=Test-Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender'; [pscustomobject]@{available=$true;serviceEnabled=$s.AMServiceEnabled;antivirusEnabled=$s.AntivirusEnabled;realTimeEnabled=$s.RealTimeProtectionEnabled;runningMode=[string]$s.AMRunningMode;engineVersion=[string]$s.AMEngineVersion;productVersion=[string]$s.AMProductVersion;signatureVersion=[string]$s.AntivirusSignatureVersion;signatureUpdated=$(if($s.AntivirusSignatureLastUpdated){$s.AntivirusSignatureLastUpdated.ToUniversalTime().ToString('o')}else{$null});quickScanEnd=$(if($s.QuickScanEndTime){$s.QuickScanEndTime.ToUniversalTime().ToString('o')}else{$null});fullScanEnd=$(if($s.FullScanEndTime){$s.FullScanEndTime.ToUniversalTime().ToString('o')}else{$null});management=$(if($policy){'PolicyPresent'}else{'NoPolicyDetected'});tamperProtected=$s.IsTamperProtected} | ConvertTo-Json -Compress",
+            "Get-MpComputerStatus"),
+        Read("defender-threats", "Defender-Bedrohungserkennungen lesen", "Sicherheit",
+            "$items=@(Get-MpThreatDetection -ErrorAction Stop | Select-Object -Last 100 | ForEach-Object { [pscustomobject]@{threatId=[string]$_.ThreatID;name=[string]$_.ThreatName;at=$(if($_.InitialDetectionTime){$_.InitialDetectionTime.ToUniversalTime().ToString('o')}else{$null});actionSucceeded=$_.ActionSuccess} }); [pscustomobject]@{count=$items.Count;detections=$items} | ConvertTo-Json -Depth 3 -Compress",
+            "Get-MpThreatDetection"),
+        Read("defender-security-events", "Defender-Sicherheitsereignisse korrelieren", "Sicherheit",
+            "$events=@(); try { $events=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1116;StartTime=(Get-Date).AddDays(-7)} -MaxEvents 100 -ErrorAction Stop) } catch { if($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*'){throw} }; $items=@($events | ForEach-Object { $data=@{}; try { $xml=[xml]$_.ToXml(); foreach($item in $xml.Event.EventData.Data){if($item.Name -in @('Threat Name','Threat ID','Detection Source','Detection Origin')){$data[[string]$item.Name]=[string]$item.'#text'}} } catch { }; [pscustomobject]@{eventId=$_.Id;recordId=$_.RecordId;at=$_.TimeCreated.ToUniversalTime().ToString('o');name=[string]$data['Threat Name'];threatId=[string]$data['Threat ID'];component=[string]$data['Detection Source']} }); [pscustomobject]@{events=$items} | ConvertTo-Json -Depth 3 -Compress",
+            "Get-WinEvent"),
+        Change("defender-quick-scan", "Microsoft Defender Schnellprüfung", "Sicherheit",
+            "Start-MpScan -ScanType QuickScan -ErrorAction Stop; Get-MpThreatDetection -ErrorAction SilentlyContinue | Select-Object -Last 20 ActionSuccess,ThreatName,InitialDetectionTime,Resources | Format-List",
+            "Start-MpScan", "Get-MpThreatDetection"),
         Read("bitlocker-status", "BitLocker-Status – keine Wiederherstellungsschlüssel", "Sicherheit",
             "Get-BitLockerVolume | Select-Object MountPoint,VolumeStatus,ProtectionStatus,EncryptionPercentage,EncryptionMethod,LockStatus | Format-Table", "Get-BitLockerVolume"),
         Read("boot-config", "Bootkonfiguration lesen – keine Bearbeitung", "Start", Native("bcdedit.exe", "/enum '{current}'"), "bcdedit.exe"),
@@ -49,7 +59,8 @@ public static class ManagedActionCatalog
         Read("scheduled-tasks", "Geplante Aufgaben lesen", "Start",
             "Get-ScheduledTask | Select-Object TaskName,TaskPath,State | Format-Table", "Get-ScheduledTask"),
         Read("firewall-status", "Firewallprofile und aktivierte Regeln lesen", "Sicherheit",
-            "Get-NetFirewallProfile | Select-Object Name,Enabled,DefaultInboundAction,DefaultOutboundAction | Format-Table; Get-NetFirewallRule -Enabled True | Select-Object -First 200 DisplayName,Direction,Action,Profile | Format-Table", "Get-NetFirewallProfile", "Get-NetFirewallRule")
+            "$profiles=@(Get-NetFirewallProfile -ErrorAction Stop | Select-Object Name,Enabled,DefaultInboundAction,DefaultOutboundAction,PolicyStoreSourceType); [pscustomobject]@{profiles=$profiles} | ConvertTo-Json -Depth 3 -Compress",
+            "Get-NetFirewallProfile")
     ];
 
     // Return defensive snapshots: mutable record arrays must never alter executable definitions.

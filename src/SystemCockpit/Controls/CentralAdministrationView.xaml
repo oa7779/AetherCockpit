@@ -1,0 +1,105 @@
+<UserControl x:Class="SystemCockpit.Controls.CentralAdministrationView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Background="{DynamicResource SceneBackdrop}" Foreground="{DynamicResource ModernTextPrimary}"
+ KeyboardNavigation.TabNavigation="Cycle"
+ Loaded="LoadedHandler" Unloaded="UnloadedHandler">
+ <UserControl.Resources>
+  <Style TargetType="Button" BasedOn="{StaticResource AetherSecondaryButton}">
+   <Setter Property="Margin" Value="4"/>
+   <Setter Property="MinHeight" Value="38"/>
+  </Style>
+  <Style TargetType="TextBlock" BasedOn="{StaticResource AetherBodyText}">
+   <Setter Property="Margin" Value="0,3"/>
+  </Style>
+ </UserControl.Resources>
+ <Grid Margin="18">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Border Style="{StaticResource StatusPanel}" Padding="14">
+   <StackPanel>
+    <TextBlock Text="Zentralverwaltung" Style="{StaticResource AetherPageTitle}" FontFamily="Segoe UI"/>
+    <TextBlock x:Name="StateTitle" Text="Nicht verbunden" FontSize="18" FontWeight="SemiBold"/>
+    <TextBlock x:Name="StateText"
+               Text="Dieser Rechner ist mit keiner AETHER-Zentralverwaltung verbunden."
+               AutomationProperties.LiveSetting="Polite"/>
+   </StackPanel>
+  </Border>
+  <ScrollViewer Grid.Row="1" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto">
+   <StackPanel>
+    <Border Style="{StaticResource ResultPanel}" Padding="12" Margin="0,0,0,10">
+     <StackPanel>
+      <TextBlock Text="MANAGER VERBINDEN" FontFamily="Consolas"
+                 Foreground="{DynamicResource ModernAccent}"/>
+      <TextBlock Text="Sichere lokale Erkennung prüft nur bekannte AETHER-Endpunkte. Es findet kein aggressiver IP-Bereichsscan statt. Alternativ eine Serveradresse manuell eingeben."/>
+      <TextBlock Text="Serveradresse manuell eingeben (Hostname, FQDN oder IP-Adresse)" FontWeight="SemiBold"
+                 Margin="4,8,4,0"/>
+      <WrapPanel Margin="0,6,0,0">
+       <Button x:Name="DiscoverButton" Content="Manager im Netzwerk suchen" Click="DiscoverClicked"
+               Style="{StaticResource AetherPrimaryButton}" Focusable="True" TabIndex="1"/>
+       <TextBox x:Name="ServerAddress" Width="470" AutomationProperties.Name="AETHER-Manager-Serveradresse"
+                Style="{StaticResource NeonTextBox}" Margin="4,0" TabIndex="2"/>
+       <Button Content="Verbindung prüfen" Click="CheckClicked" TabIndex="3"/>
+      </WrapPanel>
+      <TextBlock x:Name="DiscoveryStatus" Foreground="{DynamicResource ModernTextSecondary}"/>
+     </StackPanel>
+    </Border>
+    <Border x:Name="EnrollmentPanel" Style="{StaticResource ResultPanel}" Padding="12" Margin="0,0,0,10">
+     <StackPanel>
+      <TextBlock Text="REGISTRIERUNGSASSISTENT" FontFamily="Consolas"
+                 Foreground="{DynamicResource ModernAccent}"/>
+      <TextBlock x:Name="StepText" Text="1 · Manager finden"/>
+      <TextBlock Text="Prüfen Sie die Serveradresse und registrieren Sie anschließend den Rechner. Der Enrollment-Code wird nur für diesen Schritt abgefragt und nicht protokolliert."/>
+      <WrapPanel Margin="0,7,0,0">
+       <PasswordBox x:Name="EnrollmentCode" Width="280" Margin="4,0"
+                     AutomationProperties.Name="Einmaliger AETHER-Enrollment-Code" TabIndex="4"/>
+       <Button x:Name="EnrollButton" Content="2 · Rechner registrieren" Click="EnrollClicked"
+               Style="{StaticResource AetherPrimaryButton}" IsEnabled="False" TabIndex="5"/>
+       <Button x:Name="RefreshButton" Content="3 · Status aktualisieren" Click="RefreshClicked"
+               IsEnabled="False" TabIndex="6"/>
+      </WrapPanel>
+      <TextBlock x:Name="EnrollmentStatus" Foreground="{DynamicResource ModernTextSecondary}"/>
+     </StackPanel>
+    </Border>
+    <Border x:Name="ConnectedPanel" Style="{StaticResource ResultPanel}" Padding="12" Margin="0,0,0,10"
+            Visibility="Collapsed">
+     <StackPanel>
+      <TextBlock Text="ZENTRALVERWALTUNG VERBUNDEN" FontFamily="Consolas"
+                 Foreground="{DynamicResource ModernAccent}"/>
+      <TextBlock x:Name="ConnectedSummary"/>
+      <CheckBox x:Name="GuardianEscalation"
+                Content="Guardian- und AETHER-Hilfe-Fälle an diese Zentralverwaltung übertragen"
+                Margin="0,6" Checked="GuardianEscalation_Changed"
+                Unchecked="GuardianEscalation_Changed"/>
+      <WrapPanel>
+       <Button Content="Verbindung prüfen" Click="CheckConnectedClicked"/>
+       <Button Content="Registrierung erneuern" Click="RenewClicked"/>
+       <Button Content="Verbindung trennen" Click="DisconnectClicked"
+               Style="{StaticResource AetherDangerButton}"/>
+      </WrapPanel>
+      <TextBlock Text="Ohne Zentralverwaltung bleiben Guardian, lokale Selbstheilung, Wartung, Intelligence und AETHER Hilfe funktionsfähig. Nur Remoteeskalation ist aus."
+                 Foreground="{DynamicResource ModernTextSecondary}"/>
+     </StackPanel>
+    </Border>
+    <Expander Header="? Hilfe" IsExpanded="False">
+     <StackPanel Margin="6">
+      <TextBlock Text="Wozu dient die Zentralverwaltung?" FontWeight="SemiBold"/>
+      <TextBlock Text="Sie verbindet diesen Rechner mit einem AETHER Manager, damit begrenzte Guardian- und AETHER-Hilfe-Fälle administrativ sichtbar werden."/>
+      <TextBlock Text="Was passiert bei der Registrierung?" FontWeight="SemiBold" Margin="0,8,0,0"/>
+      <TextBlock Text="Der Manager prüft die angegebene Adresse, stellt mit einem einmaligen Code eine Geräteidentität bereit und wartet auf Administratorfreigabe."/>
+      <TextBlock Text="Was wird übertragen?" FontWeight="SemiBold" Margin="0,8,0,0"/>
+      <TextBlock Text="Nur freigegebene, fallrelevante technische Daten. Keine Admin- oder Gerätetokens, Passwörter, vollständigen Logs oder beliebigen Benutzerdateien."/>
+      <TextBlock Text="Was passiert beim Trennen?" FontWeight="SemiBold" Margin="0,8,0,0"/>
+      <TextBlock Text="Der lokale Gerätetoken wird entfernt und Remoteeskalation stoppt. Lokale Guardian-Daten und ausstehende Fälle bleiben gemäß ihrem lokalen Vertrag erhalten."/>
+     </StackPanel>
+    </Expander>
+    <Expander Header="Technische Details" IsExpanded="False" Margin="0,6,0,0">
+     <TextBlock x:Name="TechnicalDetails" FontFamily="Consolas"
+                Foreground="{DynamicResource ModernTextSecondary}"/>
+    </Expander>
+   </StackPanel>
+  </ScrollViewer>
+  <Border Grid.Row="2" Style="{StaticResource StatusPanel}" Margin="0,8,0,0">
+   <TextBlock x:Name="Status" Text="Bereit. Es wurde keine Verbindung geändert."/>
+  </Border>
+ </Grid>
+</UserControl>

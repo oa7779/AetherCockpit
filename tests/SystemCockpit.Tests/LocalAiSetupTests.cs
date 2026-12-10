@@ -138,6 +138,36 @@ internal static class LocalAiSetupTests
             if (!value) throw new InvalidOperationException(message);
         }
 
+        var assessmentWindow = new AetherLocalAiSetup.MainWindow(assessmentOnly: true, assessmentSilent: false);
+        try
+        {
+            Check(((System.Windows.FrameworkElement)assessmentWindow.FindName("ModelSelectionPanel")).Visibility ==
+                    System.Windows.Visibility.Collapsed &&
+                ((System.Windows.FrameworkElement)assessmentWindow.FindName("SetupButton")).Visibility ==
+                    System.Windows.Visibility.Collapsed &&
+                ((System.Windows.FrameworkElement)assessmentWindow.FindName("AssessmentPlan")).Visibility ==
+                    System.Windows.Visibility.Visible,
+                "The pre-install hardware assessment must not offer model installation or license acceptance.");
+        }
+        finally
+        {
+            assessmentWindow.Close();
+        }
+        var localAiPlan = AetherLocalAiSetup.MainWindow.DescribeInstallationPlan(
+            new(AetherLocalAiCapability.LocalAiReady, "phi4-mini:3.8b", []));
+        Check(localAiPlan.Contains("Windows x64", StringComparison.Ordinal) &&
+            localAiPlan.Contains(".NET-Runtime ist im selbstenthaltenden Paket enthalten", StringComparison.Ordinal) &&
+            localAiPlan.Contains("phi4-mini:3.8b", StringComparison.Ordinal) &&
+            localAiPlan.Contains("Lizenzannahme", StringComparison.Ordinal) &&
+            localAiPlan.Contains("Ollama wird nur im getrennten, bestätigten KI-Setup", StringComparison.Ordinal) &&
+            localAiPlan.Contains("Bildschirmschoner und Zentralverwaltungs-Client bleiben separate Setup-Optionen", StringComparison.Ordinal),
+            "The pre-install plan must name the packaged framework and defer approved model setup to explicit consent.");
+        var deterministicPlan = AetherLocalAiSetup.MainWindow.DescribeInstallationPlan(
+            new(AetherLocalAiCapability.LocalAiUnavailable, null, ["Kein passendes Modell."]));
+        Check(deterministicPlan.Contains("deterministischen Produktpfad", StringComparison.Ordinal) &&
+            deterministicPlan.Contains("Nicht freigegebene Modelle", StringComparison.Ordinal),
+            "The pre-install plan must preserve deterministic operation when no approved model fits.");
+
         var catalog = AetherProductModelCatalog.Current;
         var phi = catalog.Models.Single(model => model.ModelId == "phi4-mini:3.8b");
         Check(catalog.Schema == 1 && catalog.Version == 3 && phi.Quantization == "Q4_K_M" &&
@@ -272,6 +302,38 @@ internal static class LocalAiSetupTests
         Check(AetherSetupCapabilityGate.Evaluate(fixtureCatalog,
             baseHardware with { FreeModelStoreBytes = 99 }).Capability == AetherLocalAiCapability.LocalAiUnavailable,
             "Insufficient model-store space was not rejected.");
+
+        const long gib = 1024L * 1024 * 1024;
+        var tierOneHardware = baseHardware with
+        {
+            InstalledRamBytes = 16 * gib,
+            AvailableRamBytes = 10 * gib,
+            Gpus = [new("Integrated fixture", null, 16 * gib, "driver-fixture")]
+        };
+        var tierTwoHardware = tierOneHardware with
+        {
+            Gpus = [new("Entry discrete fixture", 4 * gib, 2 * gib, "driver-fixture")]
+        };
+        var tierThreeHardware = tierOneHardware with
+        {
+            InstalledRamBytes = 32 * gib,
+            AvailableRamBytes = 16 * gib,
+            Gpus = [new("Advanced discrete fixture", 8 * gib, 4 * gib, "driver-fixture")]
+        };
+        Check(AetherHardwareTiers.Evaluate(baseHardware with
+                { InstalledRamBytes = 8 * gib, AvailableRamBytes = 4 * gib }).Tier ==
+                AetherHardwareTier.Tier0Deterministic &&
+            AetherHardwareTiers.Evaluate(tierOneHardware).Tier == AetherHardwareTier.Tier1SmallLocal &&
+            AetherHardwareTiers.Evaluate(tierTwoHardware).Tier == AetherHardwareTier.Tier2Local &&
+            AetherHardwareTiers.Evaluate(tierThreeHardware).Tier == AetherHardwareTier.Tier3AdvancedLocal,
+            "Measured hardware profiles did not map to the four documented local-AI tiers.");
+        var unknownTier = AetherHardwareTiers.Evaluate(tierOneHardware with { AvailableRamBytes = null });
+        Check(unknownTier.Tier == AetherHardwareTier.Tier0Deterministic &&
+            !unknownTier.MeasurementsComplete &&
+            AetherHardwareTiers.Evaluate(tierOneHardware with
+                { Gpus = [new("UMA fixture", null, 16 * gib, "driver-fixture")] }).Tier ==
+                AetherHardwareTier.Tier1SmallLocal,
+            "Unknown memory evidence or UMA/shared memory incorrectly increased the hardware tier.");
 
         var vramModel = eligible with { MinimumVramBytes = 100 };
         var vramCatalog = fixtureCatalog with { Models = [vramModel] };
@@ -495,7 +557,7 @@ internal static class LocalAiSetupTests
                 "Digest mismatch reached health check or catalog persistence, or left the managed server running.");
         }
 
-        return assertions;
+        return assertions + PhiModelDecisionBenchmark.RunQwen35StoreReuseContractTests();
     }
 
     private static int RunOwnershipRecoveryTests(AetherProductModel nemotron)

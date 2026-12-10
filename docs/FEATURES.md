@@ -66,6 +66,15 @@ Lizenzannahme sowie Hardware- und Integritätsprüfung. Modelldateien sind
 nicht Teil des Portable-Pakets. Eine gültige Referenzprüfung ist keine
 allgemeine semantische Wahrheitsgarantie.
 
+Der zentrale Modellmanager zeigt nur qualifizierte und zur automatischen
+Auswahl freigegebene Katalogeinträge. Die Hardware-Tier-Anzeige beschreibt
+gemessene Kapazität, erteilt aber keine Modellfreigabe. Die wiederverwendbare
+AETHER-Presence visualisiert den Aktivitätszustand und bietet ein optionales
+geometrisches Preset. Lokale deutsche Sprachausgabe ist standardmäßig
+deaktiviert; nach ausdrücklichem Opt-in kann die sichtbare Produktantwort
+per Klick mit einer installierten deutschen Windows-Stimme lokal vorgelesen
+werden.
+
 ## Oberfläche und Desktop
 
 - Eigenständige Retro-Neon-Cockpitoberfläche mit aufgabenbezogener Navigation.
@@ -77,7 +86,31 @@ allgemeine semantische Wahrheitsgarantie.
 
 Guardian befindet sich in Entwicklung und ist keine freigegebene
 Produktionsfunktion. Seine Entwicklungsansichten sind keine Zusage
-qualifizierter Wiederherstellungs- oder Deep-Trace-Funktionen.
+qualifizierter Wiederherstellungs- oder Deep-Trace-Funktionen. Die
+Langzeit-/Neustartbewertung und begrenzte Netzwerkproben laufen im lokalen,
+begrenzt beobachtenden Wächterbetrieb. Die dokumentierten offenen Mess- und
+Abnahmegrenzen sind weiterhin zu beachten. AETHER-Runtime- und
+Serverwiederherstellung benötigen getrennte Freigaben; automatische Windows-
+Neustarts oder Netzwerkreparaturen finden nicht statt.
+Details und Grenzen stehen in [AETHER Guardian](GUARDIAN.md).
+
+Update-, saubere Neuinstallation und Bereinigung sind in
+[AETHER Update- und Bereinigungsvertrag](UPDATE-LIFECYCLE.md) festgelegt.
+Die optischen Storage-Zugriffsgrenzen und der noch offene reale USB-CD-Test
+stehen in [AETHER Datenträgerüberwachung](STORAGE-MONITORING.md).
+Das Bildschirmschoner-Ressourcenbudget und die offenen Hardware-/GPU-Nachweise
+stehen in [AETHER Bildschirmschoner – Ressourcenbudget](SCREENSAVER-PERFORMANCE.md).
+Gaming-/Leistungsmodus und virtuelle Computer sind in
+[PERFORMANCE-MODE.md](PERFORMANCE-MODE.md) und
+[VIRTUAL-MACHINES.md](VIRTUAL-MACHINES.md) dokumentiert.
+Der lokale 0.8-Release-Candidate enthält drei freigegebene native 4K-AETHER-
+Logo-Wallpaper; die Installeroptionen und reale Designanwendung bleiben offen.
+Vorhandene RC-Artefakte sind ausschließlich lokal und nicht veröffentlichungsfähig.
+
+Optionale Windows-Designpakete sind vom Guardian getrennt. Derzeit gibt es
+keine visuell freigegebenen AETHER-Wallpaper; nur unterstützte, ausdrücklich
+ausgewählte Farbmoduskomponenten werden nach Bestätigung angewendet. Siehe
+[AETHER Windows-Designpakete](AETHER-WINDOWS-DESIGN.md).
 
 ## Weiterführende Anleitungen
 

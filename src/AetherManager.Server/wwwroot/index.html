@@ -28,14 +28,14 @@ Berichtsmetadaten gelten nach einer Stunde als veraltet; der Bericht bleibt lesb
 <section><h2>Rechner</h2><div id="devices"></div></section>
 <section><h2 id="device-title">Gerät auswählen</h2><pre id="device-detail"></pre>
 <button id="approve" disabled>Gerät freigeben</button><button id="revoke" disabled>Zugriff sperren</button>
-<fieldset disabled id="policy"><legend>Gerätefreigaben · lokales Opt-in zusätzlich erforderlich</legend>
+<fieldset disabled id="policy"><legend>Gerätefreigaben · lokale Freigabe zusätzlich erforderlich</legend>
 <label><input id="changes" type="checkbox"> Bestätigte Systemänderungen erlauben</label>
-<label><input id="auto" type="checkbox"> DNS-Cache bei nachgewiesenem Resolverfehler automatisch leeren (höchstens einmal pro Tag)</label>
+<p>Systemänderungen und Reparaturen müssen lokal in AETHER bestätigt werden. Zentralaufträge sind read-only.</p>
 <button id="save-policy">Freigaben speichern</button></fieldset>
 <label>Assistent <select id="actions"></select></label><pre id="action-detail"></pre><button id="queue" disabled>Auftrag prüfen und senden</button>
 <h3>Diagnoseberichte</h3><div id="reports"></div>
 <h3>Aufträge · Ausgabe</h3><div id="jobs"></div><pre id="output"></pre></section>
-<section id="update-plan" hidden><h2>Updateangebote · einzelne Freigabe</h2><div id="updates"></div><pre id="update-eula"></pre><button id="install-update" disabled>Dieses Update und seine Lizenz bestätigen</button></section>
+<section id="update-plan" hidden><h2>Updateangebote · schreibgeschützt</h2><div id="updates"></div><pre id="update-eula"></pre></section>
 </div>
 <section id="cloud-section"><h2>Microsoft Graph · Intune und Windows Autopatch</h2>
 <p id="cloud-status" role="status">Konfigurationsstatus wird geprüft.</p>

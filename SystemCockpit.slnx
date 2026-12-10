@@ -1,5 +1,8 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/AetherMaintenanceHost/AetherMaintenanceHost.csproj" />
+    <Project Path="src/AetherMaintenanceService.Core/AetherMaintenanceService.Core.csproj" />
+    <Project Path="src/AetherMaintenanceService/AetherMaintenanceService.csproj" />
     <Project Path="src/AetherClient.Service/AetherClient.Service.csproj" />
     <Project Path="src/AetherLocalAiSetup/AetherLocalAiSetup.csproj" />
     <Project Path="src/AetherOperations.Shared/AetherOperations.Shared.csproj" />

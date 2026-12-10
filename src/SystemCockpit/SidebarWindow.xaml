@@ -34,11 +34,11 @@
         </Style>
       </ResourceDictionary>
     </Window.Resources>
-    <AdornerDecorator>
+    <AdornerDecorator AutomationProperties.Name="AETHER xBar">
     <Border x:Name="BarNeonFrame" Background="#F10C0920" BorderBrush="{DynamicResource GlassRim}" BorderThickness="2"
             CornerRadius="14,4,14,4" Padding="10" Margin="5"
             controls:AetherNeonFrame.Enabled="True" controls:AetherNeonFrame.BreathingEnabled="{Binding MotionEnabled}">
-        <Grid>
+        <Grid KeyboardNavigation.TabNavigation="Cycle">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -61,11 +61,14 @@
                                FontSize="9"/>
                 </StackPanel>
                 <Button x:Name="PinButton" Grid.Column="1" Content="PIN" Style="{StaticResource BarButton}"
-                        Padding="7,5" Click="PinClicked" ToolTip="{loc:DesktopLabel Sidebar.PinTooltip}"/>
+                        Padding="8,4" Click="PinClicked" ToolTip="{loc:DesktopLabel Sidebar.PinTooltip}"
+                        AutomationProperties.Name="xBar an Bildschirmkante anheften oder loslösen"/>
                 <Button x:Name="OptionsButton" Grid.Column="2" Content="⚙" Style="{StaticResource BarButton}"
-                        Padding="8,5" Click="OptionsClicked" ToolTip="{loc:DesktopLabel Sidebar.OptionsTooltip}"/>
-                <Button Grid.Column="3" Content="×" Style="{StaticResource BarButton}" Padding="8,5"
-                        Click="CloseClicked" ToolTip="{loc:DesktopLabel Sidebar.CloseTooltip}"/>
+                        Padding="8,4" Click="OptionsClicked" ToolTip="{loc:DesktopLabel Sidebar.OptionsTooltip}"
+                        AutomationProperties.Name="xBar-Module konfigurieren"/>
+                <Button Grid.Column="3" Content="×" Style="{StaticResource BarButton}" Padding="8,4"
+                        Click="CloseClicked" ToolTip="{loc:DesktopLabel Sidebar.CloseTooltip}"
+                        AutomationProperties.Name="xBar schließen" IsCancel="True"/>
             </Grid>
             <Border Grid.Row="1" Margin="0,8,0,4" Padding="9" Background="#22121832"
                     BorderBrush="#443451" BorderThickness="1" CornerRadius="6">
@@ -104,6 +107,24 @@
                             </TextBlock.Style>
                         </TextBlock>
                     </StackPanel>
+                    <Border x:Name="GuardianWidget" Visibility="{Binding Settings.SidebarWidgetGuardian, Converter={StaticResource BoolVisibility}}"
+                            Padding="12" Margin="0,8,0,0" Background="#16132B" BorderBrush="#24FFE3"
+                            BorderThickness="1" CornerRadius="8">
+                        <StackPanel AutomationProperties.Name="Guardian-xBar-Modul">
+                            <TextBlock Text="GUARDIAN" Foreground="#24FFE3" FontFamily="Consolas"
+                                       FontSize="{StaticResource AetherTypeCaption}" FontWeight="Bold"/>
+                            <TextBlock x:Name="GuardianBarText" Text="{Binding GuardianBarStatus}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="PerformanceWidget" Visibility="{Binding Settings.SidebarWidgetPerformance, Converter={StaticResource BoolVisibility}}"
+                            Padding="12" Margin="0,8,0,0" Background="#16132B" BorderBrush="#D45CFF"
+                            BorderThickness="1" CornerRadius="8">
+                        <StackPanel AutomationProperties.Name="Leistungsmodus-xBar-Modul">
+                            <TextBlock Text="LEISTUNGSMODUS" Foreground="#D45CFF" FontFamily="Consolas"
+                                       FontSize="{StaticResource AetherTypeCaption}" FontWeight="Bold"/>
+                            <TextBlock x:Name="PerformanceBarText" Text="{Binding PerformanceBarStatus}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
             <TextBlock Grid.Row="3" x:Name="SidebarStatus" Text="{loc:DesktopLabel Sidebar.ConfigureHint}"
@@ -127,13 +148,15 @@
                             <TextBlock Text="{loc:DesktopLabel Sidebar.Opacity}" Foreground="#32D5FF" Margin="0,8,0,3"/>
                             <Slider x:Name="OpacitySlider" Minimum="0.2" Maximum="1" Value="1"
                                     ValueChanged="OpacityChanged"/>
-                            <TextBlock Text="{loc:DesktopLabel Sidebar.ShowCharts}" Foreground="#32D5FF" FontFamily="Consolas" Margin="0,10,0,2"/>
+                            <TextBlock Text="AKTIVE XBAR-MODULE" Foreground="#32D5FF" FontFamily="Consolas" Margin="0,12,0,4"/>
                             <CheckBox x:Name="CpuWidgetToggle" Content="{loc:DesktopLabel Sidebar.Cpu}" Checked="WidgetChanged" Unchecked="WidgetChanged"/>
                             <CheckBox x:Name="MemoryWidgetToggle" Content="{loc:DesktopLabel Sidebar.Ram}" Checked="WidgetChanged" Unchecked="WidgetChanged"/>
                             <CheckBox x:Name="GpuWidgetToggle" Content="{loc:DesktopLabel Sidebar.Gpu}" Checked="WidgetChanged" Unchecked="WidgetChanged"/>
                             <CheckBox x:Name="TemperatureWidgetToggle" Content="{loc:DesktopLabel Sidebar.Temperatures}" Checked="WidgetChanged" Unchecked="WidgetChanged"/>
                             <CheckBox x:Name="NetworkWidgetToggle" Content="{loc:DesktopLabel Sidebar.Network}" Checked="WidgetChanged" Unchecked="WidgetChanged"/>
                             <CheckBox x:Name="DrivesWidgetToggle" Content="{loc:DesktopLabel Sidebar.Drives}" Checked="WidgetChanged" Unchecked="WidgetChanged"/>
+                            <CheckBox x:Name="GuardianWidgetToggle" Content="Guardian" Checked="WidgetChanged" Unchecked="WidgetChanged"/>
+                            <CheckBox x:Name="PerformanceWidgetToggle" Content="Leistungsmodus" Checked="WidgetChanged" Unchecked="WidgetChanged"/>
                         </StackPanel>
                     </ScrollViewer>
                 </Border>

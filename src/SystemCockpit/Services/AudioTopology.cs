@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 
 namespace SystemCockpit.Services;
 
-// Read session state only; no audio capture, playback, volume changes or process names.
+// Reads endpoint and session metadata, including a peak meter for this process; never captures audio.
 internal static class AudioTopology
 {
     internal sealed record MixFormat(ushort Tag, ushort Channels, uint SamplesPerSecond, uint BytesPerSecond,
@@ -118,6 +118,7 @@ internal static class AudioTopology
                         session.GetState(out var state);
                         if (state == 1) return true;
                     }
+
                     finally { Marshal.ReleaseComObject(session); }
                 }
                 return false;
@@ -125,6 +126,49 @@ internal static class AudioTopology
             finally { Marshal.ReleaseComObject(sessions); }
         }
         finally { Marshal.ReleaseComObject(manager); }
+    }
+
+    internal static float? ReadOwnPlaybackPeak()
+    {
+        var enumerator = (IDeviceEnumerator)new DeviceEnumerator();
+        try
+        {
+            var hr = enumerator.GetDefaultAudioEndpoint(0, 1, out var device);
+            if (hr == unchecked((int)0x80070490)) return null;
+            Marshal.ThrowExceptionForHR(hr);
+            try
+            {
+                var iid = typeof(IAudioSessionManager).GUID;
+                device.Activate(ref iid, 23, IntPtr.Zero, out var manager);
+                try
+                {
+                    ((IAudioSessionManager)manager).GetSessionEnumerator(out var sessions);
+                    try
+                    {
+                        sessions.GetCount(out var count);
+                        float? peak = null;
+                        for (var index = 0; index < count; index++)
+                        {
+                            sessions.GetSession(index, out var session);
+                            try
+                            {
+                                var extended = (IAudioSessionControl2)session;
+                                extended.GetProcessId(out var processId);
+                                if (processId != (uint)Environment.ProcessId) continue;
+                                ((IAudioMeterInformation)session).GetPeakValue(out var value);
+                                if (float.IsFinite(value)) peak = Math.Max(peak ?? 0, Math.Clamp(value, 0, 1));
+                            }
+                            finally { Marshal.ReleaseComObject(session); }
+                        }
+                        return peak;
+                    }
+                    finally { Marshal.ReleaseComObject(sessions); }
+                }
+                finally { Marshal.ReleaseComObject(manager); }
+            }
+            finally { Marshal.ReleaseComObject(device); }
+        }
+        finally { Marshal.ReleaseComObject(enumerator); }
     }
 
     private static FormatResult ReadMixFormat(IDevice device)
@@ -239,6 +283,21 @@ internal static class AudioTopology
     private interface IAudioSession
     {
         void GetState(out int state);
+    }
+    [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionControl2
+    {
+        void GetState(out int state);
+        void GetDisplayName(); void SetDisplayName(); void GetIconPath(); void SetIconPath();
+        void GetGroupingParam(); void SetGroupingParam();
+        void RegisterAudioSessionNotification(); void UnregisterAudioSessionNotification();
+        void GetSessionIdentifier(); void GetSessionInstanceIdentifier();
+        void GetProcessId(out uint processId);
+    }
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioMeterInformation
+    {
+        void GetPeakValue(out float peak);
     }
     [StructLayout(LayoutKind.Sequential)]
     private struct PropertyKey

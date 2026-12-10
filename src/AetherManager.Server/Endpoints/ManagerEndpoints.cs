@@ -1,6 +1,7 @@
 using AetherManager.Server.Middleware;
 using AetherManager.Server.Models;
 using AetherManager.Server.Services;
+using System.Text.Json;
 
 namespace AetherManager.Server.Endpoints;
 
@@ -97,6 +98,16 @@ internal static class ManagerEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status429TooManyRequests);
+
+        app.MapPost("/api/v1/health-cases", AddHealthCaseAsync)
+            .AddEndpointFilter<DeviceTokenFilter>()
+            .RequireRateLimiting("reports")
+            .WithName("SubmitHealthCase")
+            .WithSummary("Submit a deduplicated AETHER health case")
+            .Produces<HealthCaseAcknowledgement>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
     }
 
     private static async Task<IResult> EnrollAsync(CreateEnrollmentRequest request, IManagerStore store,
@@ -190,5 +201,29 @@ internal static class ManagerEndpoints
         var device = (EnrolledDevice)context.Items[DeviceTokenFilter.DeviceContextKey]!;
         var metadata = await store.AddReportAsync(device.Id, request.CapturedAt, request.Report, cancellationToken);
         return TypedResults.Created($"/api/v1/admin/reports/{metadata.ReportId}", metadata);
+    }
+
+    private static async Task<IResult> AddHealthCaseAsync(CreateHealthCaseRequest request,
+        HttpContext context, IManagerStore store, CancellationToken cancellationToken)
+    {
+        if (request.Payload.ValueKind != JsonValueKind.Object ||
+            request.CapturedAt == default || request.CapturedAt > DateTimeOffset.UtcNow.AddMinutes(5) ||
+            string.IsNullOrWhiteSpace(request.DeliveryKey) || request.DeliveryKey.Length > 512 ||
+            string.IsNullOrWhiteSpace(request.CaseId) || request.CaseId.Length > 96 ||
+            string.IsNullOrWhiteSpace(request.Category) || request.Category.Length > 64 ||
+            string.IsNullOrWhiteSpace(request.Severity) || request.Severity.Length > 32)
+            return TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest,
+                title: "Invalid health case",
+                detail: "Fall-ID, stabile Delivery-ID, Kategorie, Schweregrad und begrenztes JSON sind erforderlich.");
+        if (JsonSerializer.SerializeToUtf8Bytes(request.Payload).Length > 256 * 1024)
+            return TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest,
+                title: "Health case too large",
+                detail: "Das Fallpaket ist auf 256 KiB begrenzt. Vollständige Rohlogs dürfen nicht übertragen werden.");
+        var device = (EnrolledDevice)context.Items[DeviceTokenFilter.DeviceContextKey]!;
+        var (metadata, duplicate) = await store.AddHealthCaseAsync(device.Id, request.CapturedAt,
+            request.Payload, request.DeliveryKey, cancellationToken);
+        return TypedResults.Created($"/api/v1/admin/reports/{metadata.ReportId}",
+            new HealthCaseAcknowledgement(request.DeliveryKey, request.CaseId, metadata.ReportId,
+                metadata.ReceivedAt, duplicate));
     }
 }

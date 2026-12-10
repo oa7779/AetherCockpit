@@ -7,7 +7,9 @@
   <ResourceDictionary>
    <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#E1EAF7"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
    <Style TargetType="TextBox"><Setter Property="Foreground" Value="#83FFB0"/><Setter Property="Background" Value="#060909"/><Setter Property="BorderBrush" Value="#8734C5"/><Setter Property="Padding" Value="6"/></Style>
-   <Style TargetType="Button"><Setter Property="Foreground" Value="#39FF68"/><Setter Property="Background" Value="{DynamicResource GlossButton}"/><Setter Property="Padding" Value="12,7"/><Setter Property="Margin" Value="0,4,8,4"/></Style>
+   <Style TargetType="Button" BasedOn="{StaticResource AetherSecondaryButton}">
+       <Setter Property="Margin" Value="0,4,8,4"/>
+   </Style>
    <Style TargetType="TabItem"><Setter Property="Foreground" Value="#24FFE3"/><Setter Property="Background" Value="#251538"/><Setter Property="Padding" Value="12,8"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
      <Border x:Name="Tab" Background="{TemplateBinding Background}" BorderBrush="#8734C5" BorderThickness="1" Padding="{TemplateBinding Padding}" CornerRadius="6,6,0,0"><ContentPresenter ContentSource="Header"/></Border>
@@ -29,11 +31,15 @@
   </ResourceDictionary>
  </UserControl.Resources>
  <Grid>
-  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="150"/><RowDefinition Height="6"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition x:Name="ConsoleRow" Height="150"/><RowDefinition x:Name="ProgressRow" Height="52"/><RowDefinition x:Name="FooterRow" Height="Auto"/></Grid.RowDefinitions>
   <StackPanel><TextBlock Text="{loc:DesktopLabel Layout.OperationsHeading}" Foreground="#39FF68" FontFamily="Consolas" FontSize="20"/>
    <TextBlock Text="{loc:DesktopLabel Layout.OperationsNotice}" Foreground="#24FFE3" Margin="0,6"/>
   </StackPanel>
-  <TabControl Grid.Row="1" x:Name="Tabs" Background="#0C0719" BorderBrush="#8734C5">
+  <TabControl Grid.Row="1" x:Name="Tabs" Background="#0C0719" BorderBrush="#8734C5"
+              SelectionChanged="TabSelectionChanged">
+   <TabItem Header="Rechnerproblem untersuchen" Tag="WindowsProblemAssistant">
+    <local:WindowsProblemAssistant x:Name="SlowAssistant"/>
+   </TabItem>
    <TabItem Header="{loc:DesktopLabel Ui.IndexTab}">
     <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="12">
      <TextBlock Text="{loc:DesktopLabel Layout.PerformanceIndex}" Foreground="#FD59FF" FontFamily="Consolas" FontSize="18"/>
@@ -120,7 +126,13 @@
    </TabItem>
   </TabControl>
   <TextBox Grid.Row="2" x:Name="Console" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0" AutomationProperties.Name="{loc:DesktopLabel Ui.OperationsConsole}"/>
-  <ProgressBar Grid.Row="3" x:Name="PlanProgress" Minimum="0" Maximum="1" Value="0" Foreground="#39FF68" Background="#12271F" BorderThickness="0" ToolTip="{loc:DesktopLabel Layout.PlanProgress}"/>
-  <DockPanel Grid.Row="4"><Button DockPanel.Dock="Right" Content="{loc:DesktopLabel Layout.StopDiagnostics}" Click="StopClicked"/><TextBlock x:Name="Status" Text="{loc:DesktopLabel Layout.OperationsReady}" Foreground="#24FFE3" VerticalAlignment="Center" Margin="0,6"/></DockPanel>
+  <Grid Grid.Row="3" Margin="0,3">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <local:AetherActivityVisual x:Name="OperationActivity" State="{Binding ActivityState}" MotionEnabled="{Binding MotionEnabled}"/>
+   <ProgressBar Grid.Column="1" x:Name="PlanProgress" Minimum="0" Maximum="1" Value="0"
+       Height="6" VerticalAlignment="Bottom" Margin="8,0,0,4" Foreground="#39FF68"
+       Background="#12271F" BorderThickness="0" ToolTip="{loc:DesktopLabel Layout.PlanProgress}"/>
+  </Grid>
+  <DockPanel Grid.Row="4" x:Name="OperationsFooter"><Button DockPanel.Dock="Right" Content="{loc:DesktopLabel Layout.StopDiagnostics}" Click="StopClicked"/><TextBlock x:Name="Status" Text="{loc:DesktopLabel Layout.OperationsReady}" Foreground="#24FFE3" VerticalAlignment="Center" Margin="0,6"/></DockPanel>
  </Grid>
 </UserControl>

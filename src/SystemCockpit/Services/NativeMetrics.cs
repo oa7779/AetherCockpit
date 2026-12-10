@@ -11,6 +11,9 @@ public sealed class NativeMetrics
     private bool _hasCpuBaseline;
     private long _networkTimestamp;
     private Dictionary<string, (long Received, long Sent)> _network = [];
+    private readonly object _volumeGate = new();
+    private DateTimeOffset _volumeTimestamp;
+    private List<Check> _volumes = [];
 
     public LiveSample Read()
     {
@@ -18,7 +21,21 @@ public sealed class NativeMetrics
         var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
         if (!GlobalMemoryStatusEx(ref memory)) throw new Win32Exception(Marshal.GetLastWin32Error());
         var (download, upload) = ReadNetwork();
-        var volumes = new List<Check>();
+        var volumes = ReadVolumes();
+        return new(DateTimeOffset.Now, cpu, memory.MemoryLoad,
+            (memory.TotalPhysical - memory.AvailablePhysical) / 1073741824d,
+            memory.TotalPhysical / 1073741824d, download, upload, volumes, []);
+    }
+
+    private List<Check> ReadVolumes()
+    {
+        lock (_volumeGate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (_volumes.Count > 0 && now - _volumeTimestamp < TimeSpan.FromSeconds(30))
+                return new List<Check>(_volumes);
+
+            var volumes = new List<Check>();
         foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed))
         {
             try
@@ -36,9 +53,10 @@ public sealed class NativeMetrics
             catch (IOException ex) { volumes.Add(new(drive.Name, "Lesefehler", "unknown", ex.Message)); }
             catch (UnauthorizedAccessException ex) { volumes.Add(new(drive.Name, "Zugriff verweigert", "unknown", ex.Message)); }
         }
-        return new(DateTimeOffset.Now, cpu, memory.MemoryLoad,
-            (memory.TotalPhysical - memory.AvailablePhysical) / 1073741824d,
-            memory.TotalPhysical / 1073741824d, download, upload, volumes, []);
+            _volumes = volumes;
+            _volumeTimestamp = now;
+            return new List<Check>(volumes);
+        }
     }
 
     private double? ReadCpu()

@@ -146,21 +146,29 @@ internal static class ProfessionalWorkflowTests
         var center = new ControlCenterWindow(model);
         try
         {
+            center.Show();
+            center.SelectModule("Pakete");
+            Pump();
             var grid = (DataGrid)center.FindName("JobsGrid");
             var entries = (System.Collections.ObjectModel.ObservableCollection<OperationEntry>)grid.ItemsSource;
             var calls = new List<string>();
             var journal = new List<string>();
             var failed = false;
+            var refreshedRows = packages.Select(row => row with { Available = "" }).ToArray();
             try
             {
                 center.RunPackageQueueAsync("upgrade", packages, CancellationToken.None,
                     (row, _) => { calls.Add(row.Id); return Task.FromResult(new CommandResult(row.Id == "Git.Git" ? 5 : 0, "", "")); },
-                    (action, _) => journal.Add(action)).GetAwaiter().GetResult();
+                    (action, _) => journal.Add(action),
+                    _ => Task.FromResult(new PackageListSnapshot("upgrade", refreshedRows, "2 Pakete aktualisiert"))).GetAwaiter().GetResult();
             }
             catch (InvalidOperationException) { failed = true; }
             Check(failed && calls.SequenceEqual(packages.Select(p => p.Id)) && journal.Count == 4 &&
                 entries.Any(j => j.State == "FEHLGESCHLAGEN") && entries.Any(j => j.State == "ABGESCHLOSSEN"),
                 "Actual package queue reports per-package failure, continues serially and journals each outcome with mocked executor");
+            var packageGrid = (DataGrid)center.FindName("PackagesGrid");
+            Check(packageGrid.Items.Count == 2 && ((TextBlock)center.FindName("PackagesInfo")).Text == "2 Pakete aktualisiert",
+                "Package queue refreshes the bound package list after a partial package failure");
             using var cancel = new CancellationTokenSource();
             calls.Clear();
             try
@@ -181,6 +189,80 @@ internal static class ProfessionalWorkflowTests
             }
             catch (IOException) { count++; }
             Check(!executed && !entries.Any(j => j.State is "LAEUFT" or "NICHT GESTARTET"), "Unavailable journal stops before package execution and resolves waiting state");
+
+            var workerRows = Enumerable.Range(0, 29)
+                .Select(index => new WingetRow($"Fixture {index}", $"Fixture.Package{index}", "1.0", "2.0", "winget"))
+                .ToArray();
+            var workerThread = Dispatcher.CurrentDispatcher.Thread.ManagedThreadId;
+            var executionThreads = new List<int>();
+            var refreshThread = 0;
+            var refreshCalls = 0;
+            var collectionChangesOnUiThread = true;
+            entries.CollectionChanged += (_, _) => collectionChangesOnUiThread &= center.Dispatcher.CheckAccess();
+            var workerRefresh = new PackageListSnapshot("upgrade", workerRows, "29 synthetische Updates geladen");
+            var workerQueue = Task.Run(() => center.RunPackageQueueAsync("upgrade", workerRows, CancellationToken.None,
+                (_, _) =>
+                {
+                    executionThreads.Add(Thread.CurrentThread.ManagedThreadId);
+                    return Task.FromResult(new CommandResult(0, "", ""));
+                },
+                (_, _) => { },
+                _ =>
+                {
+                    refreshCalls++;
+                    refreshThread = Thread.CurrentThread.ManagedThreadId;
+                    return Task.FromResult(workerRefresh);
+                }));
+            WaitWithDispatcher(workerQueue);
+            var workerJobs = entries.Where(entry => entry.Label.StartsWith("upgrade / Fixture.Package", StringComparison.Ordinal)).ToArray();
+            Check(executionThreads.Count == 29 && executionThreads.All(thread => thread != workerThread) &&
+                refreshCalls == 1 && refreshThread != workerThread,
+                "29-package processing and refresh execute off the UI dispatcher");
+            Check(collectionChangesOnUiThread && workerJobs.Length == 29 &&
+                workerJobs.All(entry => entry.State == "ABGESCHLOSSEN") &&
+                workerJobs.Select(entry => entry.Label).Distinct(StringComparer.Ordinal).Count() == 29,
+                "29 package outcomes are committed together on the owning dispatcher without loss or duplicates");
+            Check(packageGrid.Items.Count == 29 &&
+                packageGrid.Items.Cast<WingetRow>().Select(row => row.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 29 &&
+                ((TextBlock)center.FindName("PackagesInfo")).Text == workerRefresh.Info,
+                "Background refresh replaces the complete package snapshot on the UI thread");
+            var packageView = System.Windows.Data.CollectionViewSource.GetDefaultView(packageGrid.ItemsSource);
+            packageView.Filter = item => item is WingetRow row && row.Id.EndsWith("0", StringComparison.Ordinal);
+            Check(packageView.Cast<WingetRow>().Count() == 3, "Package CollectionView filtering remains usable after a worker refresh");
+            packageView.Filter = null;
+            Check(packageView.Cast<WingetRow>().Count() == 29, "Package CollectionView restores the full snapshot after filtering");
+
+            using var workerCancel = new CancellationTokenSource();
+            var cancelRows = Enumerable.Range(0, 3)
+                .Select(index => new WingetRow($"Cancel {index}", $"Cancel.Package{index}", "1.0", "2.0", "winget"))
+                .ToArray();
+            var cancelCalls = 0;
+            var cancelRefreshCalled = false;
+            var workerCancellation = Task.Run(() => center.RunPackageQueueAsync("upgrade", cancelRows, workerCancel.Token,
+                (_, token) =>
+                {
+                    cancelCalls++;
+                    workerCancel.Cancel();
+                    return Task.FromCanceled<CommandResult>(token);
+                },
+                (_, _) => { },
+                _ =>
+                {
+                    cancelRefreshCalled = true;
+                    return Task.FromResult(workerRefresh);
+                }));
+            var cancellationObserved = false;
+            try { WaitWithDispatcher(workerCancellation); }
+            catch (OperationCanceledException) { cancellationObserved = true; }
+            var cancelJobs = entries.Where(entry => entry.Label.StartsWith("upgrade / Cancel.Package", StringComparison.Ordinal)).ToArray();
+            var abortedJobs = cancelJobs.Count(entry => entry.State == "ABGEBROCHEN");
+            var notStartedJobs = cancelJobs.Count(entry => entry.State == "NICHT AUSGEFUEHRT");
+            Check(cancellationObserved && cancelCalls == 1 && !cancelRefreshCalled &&
+                abortedJobs == 1 && notStartedJobs == 2 && collectionChangesOnUiThread,
+                $"Worker cancellation commits a consistent queue snapshot on the UI dispatcher without refreshing " +
+                $"(observed={cancellationObserved}, calls={cancelCalls}, refresh={cancelRefreshCalled}, " +
+                $"states={string.Join(",", cancelJobs.Select(entry => entry.State))}, aborted={abortedJobs}, " +
+                $"notStarted={notStartedJobs}, ui={collectionChangesOnUiThread})");
             var before = entries.Count;
             center.DisplayReadOnlyAsync("private fixture", _ => Task.FromResult("private result")).GetAwaiter().GetResult();
             Check(entries.Count == before, "Private/sensitive operation is absent from job history");
@@ -420,6 +502,20 @@ internal static class ProfessionalWorkflowTests
     }
 
     private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+    private static T WaitWithDispatcher<T>(Task<T> task)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        if (!task.IsCompleted)
+        {
+            var frame = new DispatcherFrame();
+            _ = task.ContinueWith(_ => dispatcher.BeginInvoke(DispatcherPriority.Background,
+                new Action(() => frame.Continue = false)), CancellationToken.None,
+                TaskContinuationOptions.None, TaskScheduler.Default);
+            if (!task.IsCompleted) Dispatcher.PushFrame(frame);
+        }
+        return task.GetAwaiter().GetResult();
+    }
+
     private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)

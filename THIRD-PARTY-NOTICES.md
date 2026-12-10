@@ -27,6 +27,12 @@ sind der Komponente zugeordnet. Änderungen an MPL-Dateien unterliegen
 deren Offenlegungsbedingungen. Nicht verfügbare Sensoren werden durch
 eine Lizenz oder Installation nicht automatisch zugänglich.
 
+**System.Speech 10.0.0** wird für die optionale lokale Windows-Sprachausgabe
+verwendet; die Paketmetadaten weisen MIT als Lizenz aus
+([Lizenztext](https://licenses.nuget.org/MIT)). Die Funktion spricht nur nach
+ausdrücklichem Opt-in und Vorleseklick mit einer installierten deutschen
+Windows-Stimme.
+
 Transitive NuGet-Abhängigkeiten behalten die Lizenzen ihrer Paketmetadaten.
 Der separate Verwaltungsserver referenziert Microsoft.AspNetCore.OpenApi,
 Microsoft.Extensions.Hosting.WindowsServices und Microsoft.Identity.Client

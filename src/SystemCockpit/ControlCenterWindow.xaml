@@ -24,19 +24,8 @@
         </DrawingBrush>
         <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#E1EAF7"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
         <Style TargetType="TextBox"><Setter Property="Background" Value="#1A1230"/><Setter Property="Foreground" Value="#E1EAF7"/><Setter Property="BorderBrush" Value="#7944B5"/><Setter Property="Padding" Value="8"/><Setter Property="Margin" Value="0,4,8,10"/></Style>
-        <Style TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource GlossButton}"/><Setter Property="Foreground" Value="#24FFE3"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderAlt}"/><Setter Property="Padding" Value="12,8"/><Setter Property="Margin" Value="0,4,8,10"/>
-            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-                <Border x:Name="GlossFrame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8,2,8,2" Padding="{TemplateBinding Padding}">
-                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
-                </Border>
-                <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="GlossFrame" Property="BorderBrush" Value="#38FFF2"/></Trigger>
-                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="GlossFrame" Property="BorderBrush" Value="#38FFF2"/></Trigger>
-                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
-                </ControlTemplate.Triggers>
-            </ControlTemplate></Setter.Value></Setter>
+        <Style TargetType="Button" BasedOn="{StaticResource NeonButton}">
+            <Setter Property="Margin" Value="0,4,8,10"/>
         </Style>
         <Style TargetType="TabItem">
             <Setter Property="Background" Value="#25143E"/>
@@ -378,6 +367,7 @@
                     <TextBlock Text="{loc:DesktopLabel Layout.OuiNotice}"/>
                     <WrapPanel><TextBox x:Name="OuiPath" Width="660"/><Button Content="{loc:DesktopLabel Layout.SelectOui}" Click="OuiPathClicked"/></WrapPanel>
                     <Separator Margin="0,14"/>
+                    <StackPanel x:Name="LegacyManagerSettings" Visibility="Collapsed">
                     <TextBlock Text="{loc:DesktopLabel Layout.ManagementReports}" Foreground="#24FFE3" FontSize="17"/>
                     <StackPanel Margin="0,6,0,8">
                         <TextBlock Text="{loc:DesktopLabel Ui.ClientMode}" Foreground="#A8A4C5"/>
@@ -393,6 +383,7 @@
                         <Button x:Name="EnrollManagerButton" Content="{loc:DesktopLabel Layout.Enroll}" Click="EnrollManagerClicked"/>
                     </WrapPanel>
                     <TextBlock x:Name="ManagerStatus" Text="{loc:DesktopLabel Layout.ManagementInitial}" Foreground="#24FFE3" TextWrapping="Wrap" Margin="0,6,0,8"/>
+                    </StackPanel>
                     <TextBlock Text="{loc:DesktopLabel Ui.SkinSurface}"/>
                     <TextBlock Text="{loc:DesktopLabel Language.ReleaseNotice}" TextWrapping="Wrap" Margin="0,4,0,8"/>
                     <WrapPanel>

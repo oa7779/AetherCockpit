@@ -27,6 +27,7 @@ public partial class HardwareBoardView : UserControl
     private ScaleTransform? _gridMotion;
     private CockpitModel? _model;
     private bool _loaded, _busy, _shutdown;
+    private Window? _hostWindow;
     internal Task Pending { get; private set; } = Task.CompletedTask;
     internal IReadOnlyList<BoardGroup> Groups { get; private set; } = [];
     internal bool FlowAnimating { get; private set; }
@@ -34,12 +35,15 @@ public partial class HardwareBoardView : UserControl
     internal int DriveCount { get; private set; }
     internal BoardSnapshot? Snapshot { get; private set; }
     private bool _screensaverLayout;
+    private bool _initialViewportPositioned;
     private double _viewportAspect;
     private readonly Dictionary<string, TextBlock> _componentReadings = [];
     private readonly Dictionary<string, (FrameworkElement Text, Grid Dial, NeonGauge Gauge, TextBlock Name, TextBlock Value)> _componentDials = [];
     private BoardFeedFrame? _lastFrame;
     private readonly Dictionary<string, IReadOnlyList<BoardComponentReadings.Metric>> _dialMetrics = [];
     private bool? _motionState;
+    private SolidColorBrush? _cpuCoreBrush;
+    private Rectangle? _cpuCore;
     private bool _windowsAnimations = SystemParameters.ClientAreaAnimation;
     private string? _selectedGroup;
     private string? _selectedDevice;
@@ -53,21 +57,29 @@ public partial class HardwareBoardView : UserControl
         InitializeComponent();
         ApplyModernChrome();
         BoardScale.RenderTransform = _sceneDrift;
+        BoardScroller.SizeChanged += (_, _) => ApplyZoom();
         _readoutTimer.Tick += (_, _) => RefreshReadouts();
         DataContextChanged += (_, _) => ConnectModel();
         Loaded += (_, _) =>
         {
+            _hostWindow = Window.GetWindow(this);
+            if (_hostWindow is not null) _hostWindow.StateChanged += HostWindowStateChanged;
             _windowsAnimations = SystemParameters.ClientAreaAnimation;
             SystemParameters.StaticPropertyChanged -= WindowsMotionChanged;
             SystemParameters.StaticPropertyChanged += WindowsMotionChanged;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= WindowsThemeChanged;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += WindowsThemeChanged;
+            SkinCatalog.ThemeChanged -= SkinChanged;
+            SkinCatalog.ThemeChanged += SkinChanged;
             ConnectModel(); UpdateMotion();
         };
         Unloaded += (_, _) =>
         {
+            if (_hostWindow is not null) _hostWindow.StateChanged -= HostWindowStateChanged;
+            _hostWindow = null;
             SystemParameters.StaticPropertyChanged -= WindowsMotionChanged;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= WindowsThemeChanged;
+            SkinCatalog.ThemeChanged -= SkinChanged;
             DisconnectModel();
             UpdateMotion();
         };
@@ -115,6 +127,8 @@ public partial class HardwareBoardView : UserControl
         UpdateMotion();
     }
 
+    private void HostWindowStateChanged(object? sender, EventArgs e) => UpdateMotion();
+
     private void WindowsThemeChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
         if (e.Category != Microsoft.Win32.UserPreferenceCategory.Color || !SkinCatalog.IsModern ||
@@ -130,22 +144,48 @@ public partial class HardwareBoardView : UserControl
         });
     }
 
+    private void SkinChanged(object? sender, EventArgs e)
+    {
+        if (!IsLoaded || Dispatcher.HasShutdownStarted || Snapshot is not { } snapshot) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsLoaded || Snapshot is null) return;
+            var frame = _lastFrame;
+            Apply(snapshot);
+            UpdateComponentReadings(frame);
+        });
+    }
+
     private void UpdateMotion()
     {
-        SceneAnimating = AnimationAllowed(IsLoaded, IsVisible, _model?.MotionEnabled == true, _windowsAnimations, _shutdown);
-        if (!_shutdown && IsLoaded && IsVisible) _readoutTimer.Start(); else _readoutTimer.Stop();
+        var visible = IsVisible && _hostWindow?.WindowState != WindowState.Minimized;
+        SceneAnimating = AnimationAllowed(IsLoaded, visible, _model?.MotionEnabled == true, _windowsAnimations, _shutdown);
+        if (!_shutdown && IsLoaded && visible) _readoutTimer.Start(); else _readoutTimer.Stop();
         FlowAnimating = SceneAnimating && _flows.Count > 0;
         if (_motionState == SceneAnimating) return;
         _motionState = SceneAnimating;
         if (SceneAnimating) AnimationStarts++;
-        foreach (var flow in _flows)
-            flow.BeginAnimation(Shape.StrokeDashOffsetProperty, FlowAnimating
-                ? new DoubleAnimation(0,
-                    flow.Tag is string { } flowTag && flowTag.StartsWith("modern-schema-flow:", StringComparison.Ordinal)
-                        ? -8 / flow.StrokeThickness : -40 / flow.StrokeThickness,
-                    flow.Tag is string { } durationTag && durationTag.StartsWith("modern-schema-flow:", StringComparison.Ordinal)
-                        ? TimeSpan.FromSeconds(7) : TimeSpan.FromSeconds(2.4)) { RepeatBehavior = RepeatBehavior.Forever,
-                    AutoReverse = flow.Tag is string tag && tag.Contains("callout-route:", StringComparison.Ordinal) }
+        for (var index = 0; index < _flows.Count; index++)
+        {
+            var animation = new DoubleAnimationUsingKeyFrames
+            {
+                Duration = TimeSpan.FromSeconds(7),
+                RepeatBehavior = RepeatBehavior.Forever,
+                BeginTime = TimeSpan.FromSeconds(index * 2.1)
+            };
+            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            animation.KeyFrames.Add(new LinearDoubleKeyFrame(-30, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.2))));
+            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(-30, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(7))));
+            _flows[index].BeginAnimation(Shape.StrokeDashOffsetProperty, FlowAnimating ? animation : null);
+        }
+        _cpuCore?.BeginAnimation(UIElement.OpacityProperty, SceneAnimating
+            ? new DoubleAnimation(.84, 1, TimeSpan.FromSeconds(4.2))
+                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }
+            : null);
+        if (_cpuCoreBrush is not null)
+            _cpuCoreBrush.BeginAnimation(SolidColorBrush.ColorProperty, SceneAnimating
+                ? new ColorAnimation(AetherActivityPalette.CpuColor, AetherActivityPalette.CyanColor,
+                    TimeSpan.FromSeconds(42)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }
                 : null);
         foreach (var indicator in _modernIndicators)
             indicator.BeginAnimation(UIElement.OpacityProperty, SceneAnimating
@@ -184,16 +224,16 @@ public partial class HardwareBoardView : UserControl
         _horizonGlow?.BeginAnimation(RadialGradientBrush.GradientOriginProperty, SceneAnimating
             ? new PointAnimation(new Point(.25, .35), new Point(.75, .65), TimeSpan.FromSeconds(23))
                 { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
-        _sceneDrift.BeginAnimation(TranslateTransform.XProperty, SceneAnimating
-            ? new DoubleAnimation(-8, 8, TimeSpan.FromSeconds(41)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
-        _sceneDrift.BeginAnimation(TranslateTransform.YProperty, SceneAnimating
-            ? new DoubleAnimation(-5, 5, TimeSpan.FromSeconds(53)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
+        _sceneDrift.BeginAnimation(TranslateTransform.XProperty, null);
+        _sceneDrift.BeginAnimation(TranslateTransform.YProperty, null);
     }
 
     private void ClearMotion()
     {
         _motionState = null;
         foreach (var flow in _flows) flow.BeginAnimation(Shape.StrokeDashOffsetProperty, null);
+        _cpuCore?.BeginAnimation(UIElement.OpacityProperty, null);
+        _cpuCoreBrush?.BeginAnimation(SolidColorBrush.ColorProperty, null);
         foreach (var indicator in _modernIndicators) indicator.BeginAnimation(UIElement.OpacityProperty, null);
         foreach (var fan in _fans) fan.BeginAnimation(RotateTransform.AngleProperty, null);
         foreach (var row in _binaryRows) row.BeginAnimation(TranslateTransform.XProperty, null);
@@ -207,6 +247,8 @@ public partial class HardwareBoardView : UserControl
         _horizonGlow?.BeginAnimation(RadialGradientBrush.CenterProperty, null);
         _horizonGlow?.BeginAnimation(RadialGradientBrush.GradientOriginProperty, null);
         _horizonGlow = null;
+        _cpuCore = null;
+        _cpuCoreBrush = null;
         _skyColors.Clear(); _routeColors.Clear();
         _flows.Clear(); _fans.Clear(); _binaryRows.Clear(); _modernIndicators.Clear(); _gridMotion = null;
     }
@@ -306,9 +348,12 @@ public partial class HardwareBoardView : UserControl
     {
         if (_screensaverLayout || BoardScale is null || BoardZoom.SelectedItem is not ComboBoxItem { Tag: string value }) return;
         var scale = double.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
-        BoardScroller.HorizontalScrollBarVisibility = scale == 0 ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        BoardScale.StretchDirection = scale == 0 ? StretchDirection.DownOnly : StretchDirection.Both;
-        BoardScale.Width = scale == 0 ? double.NaN : BoardCanvas.Width * scale;
+        BoardScroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        BoardScale.StretchDirection = StretchDirection.Both;
+        BoardScale.Width = scale == 0
+            ? Math.Max(Math.Max(0, BoardScroller.ActualWidth - SystemParameters.VerticalScrollBarWidth),
+                BoardCanvas.Width * .75)
+            : BoardCanvas.Width * scale;
     }
 
     internal void Shutdown()
@@ -362,9 +407,21 @@ public partial class HardwareBoardView : UserControl
         _componentReadings.Clear();
         _componentDials.Clear();
         _dialMetrics.Clear();
+        if (TryFindResource("SceneBackdrop") is Brush backdrop)
+            BoardCanvas.Background = backdrop;
         DrawBoard(visible);
         if (!SkinCatalog.IsModern) AddNeonBloom();
         ApplyZoom();
+        if (!_screensaverLayout && !_initialViewportPositioned)
+        {
+            _initialViewportPositioned = true;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!IsLoaded || BoardScroller.ActualWidth >= BoardCanvas.Width * .75) return;
+                BoardScroller.ScrollToHorizontalOffset(BoardScroller.ScrollableWidth / 2);
+                BoardScroller.ScrollToVerticalOffset(150);
+            }, DispatcherPriority.Loaded);
+        }
         UpdateComponentReadings(null);
         StatusText.Text = (SkinCatalog.IsModern
             ? string.Format(DesktopText.Get("Board.SnapshotStatus"), snapshot.Devices.Length, DateTime.Now.ToString("HH:mm:ss"))

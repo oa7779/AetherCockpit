@@ -207,6 +207,8 @@ internal static class HardwareIntelligenceTests
         var encodedScripts = new[] { HardwareClass.System, HardwareClass.Storage, HardwareClass.Display }
             .Select(category => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
                 HardwareIntelligenceReader.Script(HardwareCimCatalog.Queries, category))))
+            .Append(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+                WindowsProbe.ScriptFor(StorageMonitoringMode.Automatic))))
             .Select(encoded => $"'{encoded}'");
         var syntax = AdminShell.RunAsync(
             "$tokens=$null; $errors=$null; foreach($encoded in @(" + string.Join(",", encodedScripts) + ")){" +
@@ -216,6 +218,13 @@ internal static class HardwareIntelligenceTests
             TimeSpan.FromSeconds(15), CancellationToken.None).GetAwaiter().GetResult();
         Check(syntax.ExitCode == 0 && syntax.Output.Contains("syntax-ok"),
             "PowerShell read-only script syntax: " + syntax.Error);
+        Check(!EventMonitor.Script.Contains("Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk",
+            StringComparison.Ordinal), "15-second event loop cannot query the unclassified PerfDisk provider");
+        var reliability = HardwareIntelligenceReader.Script(
+            HardwareCimCatalog.Queries, HardwareClass.Storage);
+        Check(reliability.IndexOf("Get-StorageReliabilityCounter", StringComparison.Ordinal) >
+            reliability.IndexOf("$active=", StringComparison.Ordinal),
+            "reliability counters are gated by physical device classification");
         return _assertions;
     }
 
@@ -389,6 +398,7 @@ internal static class HardwareIntelligenceTests
 
     private static void StorageHealth()
     {
+        StorageMonitoringPolicy();
         Check(HardwareStorageHealth.Device(3).Name == "/dev/pd3" && HardwareStorageHealth.Device(3).Type == "auto",
             "documented smartctl Windows PhysicalDrive numbering, no guessed bus type");
         const string nvme = """
@@ -430,6 +440,36 @@ internal static class HardwareIntelligenceTests
             "disk number reuse cannot borrow old health data");
         Check(!HardwareStorageHealth.SameWindowsIdentity(disk, []), "removed disk refuses health data");
         Check(!HardwareStorageHealth.SameWindowsIdentity(disk with { Facts = disk.Facts.Take(2).ToArray() }, [identity]), "missing identity property cannot become a match");
+    }
+
+    private static void StorageMonitoringPolicy()
+    {
+        Check(StorageDevicePolicy.Classify(new("17", "4")) == StorageMonitoringDisposition.ActiveMassStorage,
+            "NVMe SSD is active-monitoring eligible");
+        Check(StorageDevicePolicy.Classify(new("11", "3")) == StorageMonitoringDisposition.ActiveMassStorage,
+            "SATA HDD is active-monitoring eligible");
+        Check(StorageDevicePolicy.Classify(new("7", "4")) == StorageMonitoringDisposition.ActiveMassStorage,
+            "identified external USB SSD is active-monitoring eligible");
+        foreach (var device in new[]
+        {
+            new StorageDeviceDescriptor("USB", "DVD", "CDROM"),
+            new StorageDeviceDescriptor("7", "Optical", "CDROM"),
+            new StorageDeviceDescriptor("SCSI", null, "CDROM"),
+            new StorageDeviceDescriptor("USB", null, "CDROM", "CDRom")
+        })
+            Check(StorageDevicePolicy.Classify(device) == StorageMonitoringDisposition.PassiveInventoryOnly,
+                "optical and explicitly removable optical devices are never actively monitored");
+        Check(StorageDevicePolicy.Classify(new("USB", "4"), StorageMonitoringMode.InternalMassStorageOnly) ==
+            StorageMonitoringDisposition.PassiveInventoryOnly,
+            "internal-only mode excludes USB mass storage");
+        Check(StorageDevicePolicy.Classify(new("17", "4"), StorageMonitoringMode.Disabled) ==
+            StorageMonitoringDisposition.Disabled, "disabled mode excludes even otherwise eligible devices");
+        Check(StorageDevicePolicy.Classify(new("Unknown", "Unknown")) == StorageMonitoringDisposition.Unknown,
+            "unknown devices are fail-closed for active storage monitoring");
+        Check(StorageDevicePolicy.Classify(new(null, "4", DriveType: "5")) ==
+            StorageMonitoringDisposition.PassiveInventoryOnly, "DriveType CDRom cannot be reclassified by bus");
+        Check(StorageDevicePolicy.Classify(new(null, null, PnpClass: "WPD")) ==
+            StorageMonitoringDisposition.Unknown, "card readers without known medium remain passive or unknown");
     }
 
     private static void Storage()

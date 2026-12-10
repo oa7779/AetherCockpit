@@ -114,5 +114,17 @@ internal sealed class IntelligenceRunLog : IDisposable
         }
     }
 
+    internal static void AppendUpdate(string? path, FabricRunDiagnostics diagnostics)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            throw new IOException("AETHER-Laufdiagnose für die Runtime-Bereinigung fehlt.");
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("AETHER-Laufdiagnose für die Runtime-Bereinigung ist umgeleitet.");
+        using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read,
+            4096, FileOptions.WriteThrough);
+        using var writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true };
+        writer.WriteLine(JsonSerializer.Serialize(diagnostics));
+    }
+
     public void Dispose() => _writer?.Dispose();
 }

@@ -20,6 +20,18 @@ public partial class AnimatedBrand : UserControl
     }
 
     internal bool MotionActive { get; private set; }
+    private int _desiredFrameRate = 30;
+    public int DesiredFrameRate
+    {
+        get => _desiredFrameRate;
+        set
+        {
+            if (value is < 1 or > 60) throw new ArgumentOutOfRangeException(nameof(value));
+            if (_desiredFrameRate == value) return;
+            _desiredFrameRate = value;
+            if (MotionActive) { MotionActive = false; UpdateMotion(); }
+        }
+    }
 
     public AnimatedBrand()
     {
@@ -50,12 +62,14 @@ public partial class AnimatedBrand : UserControl
             SystemParameters.ClientAreaAnimation && !SkinCatalog.IsModern;
         if (MotionActive == active) return;
         MotionActive = active;
-        Logo.BeginAnimation(OpacityProperty, active
-            ? new DoubleAnimation(.78, 1, TimeSpan.FromSeconds(2.8))
-                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
+        var pulse = new DoubleAnimation(.78, 1, TimeSpan.FromSeconds(2.8))
+            { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+        var sweep = new DoubleAnimation(-1.5, 1.5, TimeSpan.FromSeconds(7))
+            { RepeatBehavior = RepeatBehavior.Forever };
+        Timeline.SetDesiredFrameRate(pulse, _desiredFrameRate);
+        Timeline.SetDesiredFrameRate(sweep, _desiredFrameRate);
+        Logo.BeginAnimation(OpacityProperty, active ? pulse : null);
         Reflection.Opacity = active ? .65 : 0;
-        Sweep.BeginAnimation(TranslateTransform.XProperty, active
-            ? new DoubleAnimation(-1.5, 1.5, TimeSpan.FromSeconds(7))
-                { RepeatBehavior = RepeatBehavior.Forever } : null);
+        Sweep.BeginAnimation(TranslateTransform.XProperty, active ? sweep : null);
     }
 }

@@ -13,7 +13,10 @@
     <Grid>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="150"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
-            <TextBlock Text="{loc:DesktopLabel Ui.AdminHeading}" Foreground="#24FFE3" FontFamily="Consolas" FontSize="20"/>
+            <TextBlock Text="{loc:DesktopLabel Ui.AdminHeading}" Style="{StaticResource AetherPageTitle}" FontFamily="Segoe UI"/>
+            <Expander Header="? Hilfe" Margin="0,4,0,0">
+                <TextBlock Text="Zuerst Bereich und Aktion wählen, dann lesend Daten erfassen. Eine Änderung erscheint erst nach Vorschau und eigener Bestätigung. Vorherigen Zustand über den verfügbaren Rückweg prüfen."/>
+            </Expander>
             <TextBlock Text="{loc:DesktopLabel Layout.AdminNotice}" Foreground="#A8A4C5" Margin="0,8"/>
         </StackPanel>
         <Grid x:Name="SelectionControls" Grid.Row="1">
@@ -32,6 +35,16 @@
                     <DataGridTextColumn Header="DETAIL" Binding="{Binding Detail}" Width="3*"/>
                 </DataGrid.Columns>
             </DataGrid>
+            <TextBlock Grid.Row="1" Text="Noch keine passenden Einträge. Bereich auswählen und lesend erfassen."
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       IsHitTestVisible="False" Foreground="{DynamicResource ModernTextSecondary}">
+                <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource AetherSecondaryText}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers><DataTrigger Binding="{Binding Items.Count, ElementName=Entities}" Value="0">
+                        <Setter Property="Visibility" Value="Visible"/>
+                    </DataTrigger></Style.Triggers>
+                </Style></TextBlock.Style>
+            </TextBlock>
         </Grid>
         <StackPanel Grid.Row="3">
             <TextBlock x:Name="AreaDescription" Foreground="#FFB86C" Margin="0,6"/>

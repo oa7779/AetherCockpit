@@ -7,7 +7,8 @@ namespace SystemCockpit.Services;
 
 internal static class HardwareStorageHealth
 {
-    internal static async Task<IReadOnlyList<HardwareComponent>> ReadAsync(IReadOnlyList<HardwareComponent> components, CancellationToken token)
+    internal static async Task<IReadOnlyList<HardwareComponent>> ReadAsync(IReadOnlyList<HardwareComponent> components,
+        StorageMonitoringMode mode, CancellationToken token)
     {
         var executable = SmartService.DetectExecutable();
         var disks = components.Where(c => c.Id.StartsWith("Disk:", StringComparison.Ordinal)).ToArray();
@@ -22,7 +23,21 @@ internal static class HardwareStorageHealth
             IReadOnlyList<HardwareFact> facts;
             const string source = "smartctl -x -j / Windows-Disknummer → /dev/pdN";
             var number = disk.Facts.SingleOrDefault(f => f.Key == "Number")?.Observation;
-            if (executable.Length == 0)
+            var physical = disk.ParentId is null ? null : components.SingleOrDefault(c => c.Id == disk.ParentId);
+            var descriptor = new StorageDeviceDescriptor(
+                Field(physical, "BusType") ?? Field(disk, "BusType"),
+                Field(physical, "MediaType") ?? Field(disk, "MediaType"),
+                Field(disk, "DeviceType"),
+                Field(disk, "DriveType"),
+                Field(physical, "PnpClass") ?? Field(disk, "PnpClass"),
+                Field(physical, "InterfaceType") ?? Field(disk, "InterfaceType"),
+                bool.TryParse(Field(physical, "removable") ?? Field(disk, "removable"), out var removable) ? removable : null);
+            var disposition = StorageDevicePolicy.Classify(descriptor, mode);
+            if (disposition != StorageMonitoringDisposition.ActiveMassStorage)
+                facts = [HardwareFact.Missing("smart", "SMART / NVMe Health", source, time,
+                    "Gerät oder Modus ist nicht für aktive Massenspeicherabfragen freigegeben; nur passive Inventarisierung.",
+                    DataAvailability.Unsupported)];
+            else if (executable.Length == 0)
                 facts = [HardwareFact.Missing("smart", "SMART / NVMe Health", source, time,
                     "Vorhandenes smartctl nicht gefunden; keine Installation oder Ersatzabfrage.", DataAvailability.Unsupported)];
             else if (number?.Metadata.Availability != DataAvailability.Available ||
@@ -97,7 +112,8 @@ internal static class HardwareStorageHealth
     internal static SmartDevice Device(uint diskNumber) =>
         new("/dev/pd" + diskNumber.ToString(CultureInfo.InvariantCulture), "auto", "");
 
-    private static string? Field(HardwareComponent component, string key) =>
+    private static string? Field(HardwareComponent? component, string key) =>
+        component is null ? null :
         component.Facts.SingleOrDefault(f => f.Key == key)?.Observation is { HasValue: true, Metadata.Availability: DataAvailability.Available } observation &&
             !string.IsNullOrWhiteSpace(observation.Value) ? observation.Value.Trim() : null;
 

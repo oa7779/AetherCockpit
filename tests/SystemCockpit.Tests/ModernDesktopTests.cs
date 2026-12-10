@@ -1,8 +1,11 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Input;
+using System.Windows.Automation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using SystemCockpit;
@@ -77,7 +80,7 @@ internal static class ModernDesktopTests
                 "Both desktop and saver startup gate unfinished English before any authored UI");
             DesktopText.Configure("en");
             var workflowTasks = TaskCatalog.All.Where(t => t.Command is null).ToArray();
-            Check(workflowTasks.Length == 49 && workflowTasks.All(t =>
+            Check(workflowTasks.Length == 57 && workflowTasks.All(t =>
                     !string.IsNullOrWhiteSpace(t.TitleDisplay) && !string.IsNullOrWhiteSpace(t.EffectDisplay) &&
                     !string.IsNullOrWhiteSpace(t.StepsDisplay) && !string.IsNullOrWhiteSpace(t.CategoryDisplay) &&
                     !string.IsNullOrWhiteSpace(t.SurfaceDisplay) && !string.IsNullOrWhiteSpace(t.DestinationDisplay)),
@@ -408,20 +411,20 @@ internal static class ModernDesktopTests
             var board = new HardwareBoardView { DataContext = model };
             board.Apply(HardwareBoardTests.IllustrationExample);
             var canvas = (Canvas)board.FindName("BoardCanvas");
-            CheckUi(canvas.Children.OfType<Border>().Count(item =>
-                item.Tag is string tag && tag.StartsWith("modern-schema-card:", StringComparison.Ordinal)) == 10,
-                "Modern system schema renders all synthetic device categories as neutral schematic cards");
-            CheckUi(!canvas.Children.OfType<Canvas>().Any(item => Equals(item.Tag, "synthwave-ground")) &&
+            CheckUi(canvas.Children.OfType<Polyline>().Any(item => Equals(item.Tag, "board-neon-rim")) &&
+                canvas.Children.OfType<Button>().Count(item => item.Tag is string tag &&
+                    board.Groups.Any(group => group.Key == tag)) == 10,
+                "Windows Modern uses the shared projected mainboard and all ten clickable device zones");
+            CheckUi(canvas.Children.OfType<Canvas>().Any(item => Equals(item.Tag, "synthwave-ground")) &&
                 ((TextBlock)board.FindName("BoardTitleText")).Text == DesktopText.Get("Board.SystemSchemaTitle"),
-                "Modern system schema omits the neon landscape and uses the localized replacement name");
+                "Windows Modern keeps the shared landscape and localized title");
             var flows = canvas.Children.OfType<Polyline>()
-                .Where(item => item.Tag is string tag && tag.StartsWith("modern-schema-flow:", StringComparison.Ordinal))
+                .Where(item => item.StrokeDashArray.Count > 0)
                 .ToArray();
-            var indicators = canvas.Children.OfType<Ellipse>()
-                .Where(item => item.Tag is string tag && tag.StartsWith("modern-schema-active-device:", StringComparison.Ordinal))
-                .ToArray();
-            CheckUi(flows.Length == 10 && indicators.Length > 0,
-                "Modern schema animates only illustrative links and marks Windows-reported active use");
+            CheckUi(flows.Length > 0 && canvas.Children.OfType<Polygon>()
+                .Any(item => Equals(item.Tag, "cpu")),
+                "Windows Modern retains projected CPU geometry and symbolic data flow");
+            HardwareBoardTests.VerifyBoardGeometry(board);
             CheckUi(HardwareBoardView.AnimationAllowed(true, true, true, true, false) &&
                 !HardwareBoardView.AnimationAllowed(true, true, false, true, false) &&
                 !HardwareBoardView.AnimationAllowed(true, true, true, false, false) &&
@@ -491,9 +494,8 @@ internal static class ModernDesktopTests
                     "Modern disabled input/text palette meets 4.5:1 contrast in both light and dark mode");
                 CaptureMajorSurfaces(modeName, model);
                 CheckUi(!SystemParameters.ClientAreaAnimation ||
-                    board.SceneAnimating && board.FlowAnimating && flows.All(item => item.HasAnimatedProperties) &&
-                    indicators.All(item => item.HasAnimatedProperties),
-                    "Enabled modern data-flow and active-device indicators animate only when Windows motion is permitted");
+                    board.SceneAnimating && board.FlowAnimating && flows.All(item => item.HasAnimatedProperties),
+                    "Enabled board data-flow animates only when Windows motion is permitted");
                 var saved = false;
                 var settingsWindow = new DesktopSettingsWindow(model, settings => { saved = true; model.Settings = settings; }, () => { });
                 CheckUi(settingsWindow.Title == DesktopText.Get("Desktop.Settings.Title") && !saved,
@@ -528,6 +530,35 @@ internal static class ModernDesktopTests
                 {
                     network.Show(); firstRun.Show(); instruments.Show(); desktopSettings.Show();
                     Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    var featureSettingsModel = new CockpitModel
+                    {
+                        Settings = new CockpitSettings { Skin = "windows-modern" }
+                    };
+                    var featurePreferenceSaves = 0;
+                    var featureSettings = new DesktopSettingsWindow(featureSettingsModel, settings =>
+                    {
+                        featurePreferenceSaves++;
+                        featureSettingsModel.Settings = settings;
+                    }, () => { });
+                    try
+                    {
+                        featureSettings.Show();
+                        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                        var presence = VisualElements(featureSettings).OfType<ComboBox>()
+                            .Single(item => item.Name == "PresencePresetSelector");
+                        var speech = VisualElements(featureSettings).OfType<CheckBox>()
+                            .Single(item => item.Name == "LocalGermanSpeechOptIn");
+                        CheckUi(Equals(presence.SelectedValue, "core") && !Equals(speech.IsChecked, true),
+                            "Presence defaults to the core preset and local German speech is opt-in in the visible settings UI");
+                        presence.SelectedValue = "aether-9000";
+                        speech.IsChecked = true;
+                        speech.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                        CheckUi(featurePreferenceSaves == 2 &&
+                            featureSettingsModel.Settings.AetherPresencePreset == "aether-9000" &&
+                            featureSettingsModel.Settings.LocalGermanSpeechEnabled,
+                            "The selected presence preset and explicit speech opt-in are persisted from settings controls");
+                    }
+                    finally { featureSettings.Close(); }
                     CheckUi(ReferenceEquals(disabledInput.Foreground, app.Resources["ModernTextDisabled"]) &&
                         ReferenceEquals(disabledInput.Background, app.Resources["ModernDisabledBackground"]),
                         "Standalone disabled text inputs use the semantic disabled pair");
@@ -565,8 +596,9 @@ internal static class ModernDesktopTests
                         "Custom-drawn gauges, numeric displays and unknown drive pies use the neutral modern palette without invented readings");
                     var preferences = ((StackPanel)((ScrollViewer)desktopSettings.Content).Content).Children
                         .OfType<ComboBox>().ToArray();
-                    CheckUi(preferences[1].Items.Count == 1 && !preferences[1].IsEnabled &&
-                        preferences[1].SelectedValue as string == "de" && saveAttempts == 0,
+                    var languagePreference = preferences.Single(item => item.Items.Count == 1 &&
+                        item.SelectedValue as string == "de");
+                    CheckUi(!languagePreference.IsEnabled && saveAttempts == 0,
                         "Only supported German is visible; opening settings never writes preferences");
                     preferences[0].SelectedValue = "retro-neon";
                     CheckUi(saveAttempts == 1 && preferences[0].SelectedValue as string == "windows-modern" &&
@@ -590,13 +622,11 @@ internal static class ModernDesktopTests
                 }
                 window.Hide();
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-                CheckUi(!board.SceneAnimating && !board.FlowAnimating && flows.All(item => !item.HasAnimatedProperties) &&
-                    indicators.All(item => !item.HasAnimatedProperties),
+                CheckUi(!board.SceneAnimating && !board.FlowAnimating && flows.All(item => !item.HasAnimatedProperties),
                     "Hiding the modern schema pauses its animation");
                 window.Show();
                 model.MotionEnabled = false;
-                CheckUi(!board.SceneAnimating && !board.FlowAnimating && flows.All(item => !item.HasAnimatedProperties) &&
-                    indicators.All(item => !item.HasAnimatedProperties),
+                CheckUi(!board.SceneAnimating && !board.FlowAnimating && flows.All(item => !item.HasAnimatedProperties),
                     "Turning off the global animation toggle stops modern schema animation");
             }
             finally
@@ -659,12 +689,13 @@ internal static class ModernDesktopTests
         var neonBoard = new HardwareBoardView { DataContext = neonModel };
         neonBoard.Apply(HardwareBoardTests.IllustrationExample);
         var neonCanvas = (Canvas)neonBoard.FindName("BoardCanvas");
-        CheckUi(neonCanvas.Children.OfType<Canvas>().Any(item => Equals(item.Tag, "synthwave-ground")) &&
+        CheckUi(neonCanvas.Children.OfType<Polyline>().Any(item => Equals(item.Tag, "board-neon-rim")) &&
+            neonCanvas.Children.OfType<Canvas>().Any(item => Equals(item.Tag, "synthwave-ground")) &&
             !neonCanvas.Children.OfType<Border>().Any(item =>
                 item.Tag is string tag && tag.StartsWith("modern-schema-card:", StringComparison.Ordinal)) &&
             !neonBoard.SceneAnimating && DesktopScreensaverPolicy.LiveFeedEnabled &&
             DesktopScreensaverPolicy.IsEnabled(neonModel.Settings),
-            "Returning to default German Neon preserves the landscape, stopped-motion toggle and saver eligibility");
+            "Retro Neon shares the projected PCB geometry, honors stopped motion and preserves saver eligibility");
         neonBoard.Shutdown();
         var neonSidebar = new SidebarWindow(neonModel, neonModel.Settings,
             _ => throw new InvalidOperationException("Neon regression must not save settings."), synthetic: true);
@@ -708,6 +739,8 @@ internal static class ModernDesktopTests
             var firstRun = new FirstRunWindow();
             var confirmation = new ActionConfirmationWindow(DesktopUiText.Get("Center.CommandTitle"),
                 DesktopUiText.Get("Safety.ExplorerRestart"));
+            var restartDecision = new AssistantRestartWindow(
+                "Kontrollierter Neustartgrund: belegter Windows-Zustand, keine Sofortaktion.");
             try
             {
                 Capture(main, "dashboard-navigation");
@@ -717,6 +750,27 @@ internal static class ModernDesktopTests
                     ((DataGrid)main.FindName("DashboardProcesses")).IsVisible &&
                     ((ItemsControl)main.FindName("CockpitCoreOverview")).IsVisible,
                     $"Modern {modeName} cockpit shows original panels without a summary or enclosing detail expander");
+                var navigationExpanders = VisualElements(main).OfType<Expander>().ToArray();
+                var expandedStates = navigationExpanders.Select(expander => expander.IsExpanded).ToArray();
+                foreach (var expander in navigationExpanders) expander.IsExpanded = true;
+                main.UpdateLayout();
+                var navigationButtons = VisualElements(main).OfType<Button>()
+                    .Where(button => button.Tag is string tag &&
+                        tag is "Cockpit" or "Taskmanager" or "SystemIntelligence" or
+                            "IntelligenceFabric" or "Guardian" or "VirtualMachines" or
+                            "HardwareIntelligence" or "Mainboard" or "Sensoren" or "Laufwerke" or
+                            "Messauswertung" or "Diagnose" or "Sicherheit" or "Ereignisse" or
+                            "WindowsProblemAssistant" or "Cleaner" or "Operations" or
+                            "Superadmin" or "CentralAdministration" or "Hilfe")
+                    .ToArray();
+                CheckUi(navigationButtons.Length >= 19 &&
+                    navigationButtons.All(button => button.ActualWidth >= 120 &&
+                        button.ActualHeight >= 30 &&
+                        !string.IsNullOrWhiteSpace(button.Content?.ToString())),
+                    $"Modern {modeName} navigation exposes 19 complete, minimum-size entries");
+                for (var index = 0; index < navigationExpanders.Length; index++)
+                    navigationExpanders[index].IsExpanded = expandedStates[index];
+                main.UpdateLayout();
                 var pages = (TabControl)main.FindName("Pages");
                 pages.SelectedItem = pages.Items.Cast<TabItem>().Single(tab => Equals(tab.Tag, "Superadmin"));
                 Capture(main, "superadmin");
@@ -734,6 +788,155 @@ internal static class ModernDesktopTests
                     ReferenceEquals(text.Foreground, app.Resources["ModernTextDisabled"])),
                     "Actual disabled admin button caption inherits the disabled text palette");
                 restorePreview.IsEnabled = true;
+                foreach (var route in pages.Items.Cast<TabItem>()
+                    .Where(tab => !Equals(tab.Tag, "Cockpit") && !Equals(tab.Tag, "Superadmin"))
+                    .Select(tab => tab.Tag?.ToString()).Where(value => value is not null).ToArray())
+                {
+                    pages.SelectedItem = pages.Items.Cast<TabItem>().Single(tab => Equals(tab.Tag, route));
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    CheckUi(pages.SelectedItem is TabItem selected &&
+                        selected.Content is not null &&
+                        selected.Header is not null &&
+                        main.ActualWidth >= main.MinWidth &&
+                        main.ActualHeight >= main.MinHeight &&
+                        main.FindName("PageTitle") is TextBlock pageTitle &&
+                        !string.IsNullOrWhiteSpace(pageTitle.Text) &&
+                        (route == "Cockpit" || !pageTitle.Text.Contains("Systemübersicht",
+                            StringComparison.Ordinal)),
+                        $"Main route {route} has visible, bounded human-facing content");
+                }
+                foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0 })
+                {
+                    VisualTreeHelper.SetRootDpi(main, new DpiScale(scale, scale));
+                    pages.SelectedItem = pages.Items.Cast<TabItem>()
+                        .Single(tab => Equals(tab.Tag, "CentralAdministration"));
+                    main.UpdateLayout();
+                    CheckUi(Math.Abs(VisualTreeHelper.GetDpi(main).DpiScaleX - scale) < .001 &&
+                        main.ActualWidth >= main.MinWidth && main.ActualHeight >= main.MinHeight &&
+                        VisualElements(main).OfType<Button>().All(button =>
+                            !button.IsVisible || button.ActualHeight >= 24),
+                        $"Major window layout remains visible at {scale * 100:0}% DPI");
+                    Capture(main, $"central-administration-dpi-{scale * 100:0}");
+                    pages.SelectedItem = pages.Items.Cast<TabItem>()
+                        .Single(tab => Equals(tab.Tag, "Operations"));
+                    var scaledOperations = (OperationsHub)main.FindName("Operations");
+                    scaledOperations.OpenWindowsProblemAssistant("windows-slow");
+                    main.UpdateLayout();
+                    Capture(main, $"windows-assistant-dpi-{scale * 100:0}");
+                    CheckUi(VisualElements(scaledOperations).OfType<WindowsProblemAssistant>()
+                        .Single().FindName("ProblemSelector") is ComboBox selector &&
+                        selector.IsEnabled && selector.ActualWidth > 0 &&
+                        VisualElements(scaledOperations).OfType<Button>().All(button =>
+                            !button.IsVisible || button.ActualHeight >= 24),
+                        $"Problem assistant keeps its entry and actions usable at {scale * 100:0}% DPI");
+                }
+                VisualTreeHelper.SetRootDpi(main, new DpiScale(1, 1));
+                foreach (var (width, height) in new[] { (1920, 1080), (2560, 1440), (3840, 2160) })
+                    foreach (var scale in new[] { 1.0, 2.0 })
+                    {
+                        main.Width = width;
+                        main.Height = height;
+                        VisualTreeHelper.SetRootDpi(main, new DpiScale(scale, scale));
+                        foreach (var expander in VisualElements(main).OfType<Expander>())
+                            expander.IsExpanded = true;
+                        main.UpdateLayout();
+                        var visibleNav = VisualElements(main).OfType<Button>()
+                            .Where(button => button.Tag is string &&
+                                button.Visibility == Visibility.Visible).ToArray();
+                        CheckUi(visibleNav.Length >= 19 &&
+                            visibleNav.All(button => button.ActualWidth >= 120 &&
+                                button.ActualHeight >= 30 &&
+                                button.ActualWidth <= 212),
+                            $"Navigation remains complete and bounded at {width}x{height} / {scale * 100:0}%");
+                    }
+                main.Width = 1440;
+                main.Height = 960;
+                VisualTreeHelper.SetRootDpi(main, new DpiScale(1, 1));
+                main.UpdateLayout();
+                pages.SelectedItem = pages.Items.Cast<TabItem>()
+                    .Single(tab => Equals(tab.Tag, "CentralAdministration"));
+                main.UpdateLayout();
+                var central = (CentralAdministrationView)main.FindName("CentralAdministration");
+                var discoveryButton = VisualElements(central).OfType<Button>()
+                    .Single(button => button.Content?.ToString() == "Manager im Netzwerk suchen");
+                CheckUi(discoveryButton.Focusable && discoveryButton.TabIndex == 1 &&
+                    VisualElements(central).OfType<TextBox>().All(text =>
+                        !text.IsVisible ||
+                        !string.IsNullOrWhiteSpace(AutomationProperties.GetName(text)) ||
+                        string.IsNullOrWhiteSpace(text.Text)),
+                    "Central Administration defines explicit keyboard order and names visible user-entry fields");
+                pages.SelectedItem = pages.Items.Cast<TabItem>()
+                    .Single(tab => Equals(tab.Tag, "CentralAdministration"));
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Capture(main, "central-administration");
+                var centralTexts = VisualElements(central).OfType<TextBlock>().Select(text => text.Text).ToArray();
+                CheckUi(centralTexts.Contains("Zentralverwaltung") &&
+                    centralTexts.Contains("Dieser Rechner ist mit keiner AETHER-Zentralverwaltung verbunden.") &&
+                    VisualElements(central).OfType<Button>().Any(button =>
+                        button.Content?.ToString() == "Manager im Netzwerk suchen") &&
+                    VisualElements(central).OfType<Button>().Any(button =>
+                        button.Content?.ToString() == "Verbindung prüfen"),
+                    "Central Administration is directly discoverable with clear disconnected state, discovery and manual-check actions");
+                CheckUi(VisualElements(central).OfType<PasswordBox>()
+                    .Single(box => box.Name == "EnrollmentCode").Password.Length == 0 &&
+                    VisualElements(central).OfType<Expander>().Any(expander =>
+                        expander.Header?.ToString() == "? Hilfe"),
+                    "Enrollment secret is empty and contextual help is separate from technical details");
+                pages.SelectedItem = pages.Items.Cast<TabItem>().Single(tab => Equals(tab.Tag, "Operations"));
+                var operations = (OperationsHub)main.FindName("Operations");
+                operations.OpenWindowsProblemAssistant();
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                CheckUi(pages.SelectedItem is TabItem page &&
+                    Equals(page.Tag, "Operations") &&
+                    operations.FindName("Tabs") is TabControl operationTabs &&
+                    operationTabs.SelectedItem is TabItem operationTab &&
+                    Equals(operationTab.Tag, "WindowsProblemAssistant"),
+                    "Operations page and problem-assistant tab are selected together");
+                Capture(main, "windows-slow-assistant");
+                var assistant = VisualElements(operations).OfType<WindowsProblemAssistant>().Single();
+                var startButton = (Button)assistant.FindName("StartButton");
+                CheckUi(startButton.Content?.ToString() == "Windows jetzt untersuchen",
+                    "Windows slow assistant labels its primary read-only diagnosis action");
+                CheckUi(startButton.Visibility == Visibility.Visible &&
+                    startButton.ActualWidth > 0 && startButton.ActualHeight >= 24,
+                    "Windows slow assistant renders its primary read-only diagnosis action");
+                CheckUi(startButton.Foreground is SolidColorBrush primaryForeground &&
+                    RealizedBackground(startButton) is SolidColorBrush primaryBackground &&
+                    Contrast(primaryForeground, primaryBackground) >= 4.5,
+                    "Windows slow assistant primary action meets semantic text contrast on the realized button surface");
+                CheckUi(VisualElements(assistant).OfType<Button>().All(button =>
+                            button.Content?.ToString() is not "Windows-Komponenten reparieren"),
+                    "Windows slow assistant does not expose an unjustified repair action");
+                CheckUi(VisualElements(assistant).OfType<TextBlock>().Any(text =>
+                            text.Text.Contains("keine Windows-Einstellungen verändert",
+                                StringComparison.OrdinalIgnoreCase)),
+                    "Windows slow assistant explains that initial diagnosis is read-only");
+                var problemSelector = VisualElements(assistant).OfType<ComboBox>()
+                    .Single(combo => combo.Name == "ProblemSelector");
+                CheckUi(problemSelector.Items.Count == 7,
+                    "Problem assistant exposes seven human problem categories");
+                CheckUi(VisualElements(assistant).OfType<TextBlock>().Any(text =>
+                        text.Text == "Windows ist langsam oder reagiert nicht richtig"),
+                    "Problem assistant opens with the familiar slow-Windows workflow");
+                CheckUi(problemSelector.Focusable && problemSelector.TabIndex == 1,
+                    "Problem assistant exposes a keyboard-ordered problem entry point");
+                foreach (var problem in new[] { "network", "application", "storage",
+                             "windows-errors", "aether", "support" })
+                {
+                    operations.OpenWindowsProblemAssistant(problem);
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    CheckUi(problemSelector.SelectedItem is not null &&
+                        VisualElements(assistant).OfType<TextBlock>().Any(text =>
+                            text.Text is "Netzwerk funktioniert nicht" or
+                                "Programm startet nicht oder hängt" or
+                                "Speicherplatz ist knapp" or
+                                "Windows meldet Fehler" or
+                                "AETHER funktioniert nicht richtig" or
+                                "System für Support analysieren"),
+                        $"Problem assistant route {problem} opens a distinct human workflow");
+                }
+                operations.OpenWindowsProblemAssistant("windows-slow");
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                 var tabs = (TabControl)control.FindName("Modules");
                 tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(tab => Equals(tab.Tag, "Einstellungen"));
                 Capture(control, "control-center-settings");
@@ -758,11 +961,18 @@ internal static class ModernDesktopTests
                 Capture(confirmation, "action-confirmation");
                 CheckUi(!confirmation.Confirm.IsEnabled && confirmation.Consent.IsChecked != true,
                     "Synthetic action preview remains unapproved and executes nothing");
+                Capture(restartDecision, "assistant-restart-decision");
+                var restartButtons = VisualElements(restartDecision).OfType<Button>().ToArray();
+                CheckUi(restartButtons.Select(button => button.Content?.ToString()).SequenceEqual(
+                        ["Jetzt neu starten", "Später", "Assistent abschließen"]) &&
+                    restartButtons.Single(button => button.IsDefault).Content?.ToString() == "Später" &&
+                    restartButtons.Single(button => button.IsCancel).Content?.ToString() == "Später",
+                    "Assistant restart decision has three explicit outcomes and a safe default/Escape action");
             }
             finally
             {
                 main.Close(); control.Close(); desktop.Close(); sidebar.Close(); gadget.Close();
-                boot.CloseAfterStartup(); firstRun.Close(); confirmation.Close();
+                boot.CloseAfterStartup(); firstRun.Close(); confirmation.Close(); restartDecision.Close();
             }
 
             void Capture(Window surface, string name)

@@ -40,6 +40,7 @@ jobs:
             throw 'Invalid release profile version.'
           }
           "AETHER_VERSION=$version" >> $env:GITHUB_ENV
+          "AETHER_ASSEMBLY_VERSION=$($profile.Project.PropertyGroup.AssemblyVersion)" >> $env:GITHUB_ENV
           "AETHER_FILE_VERSION=$fileVersion" >> $env:GITHUB_ENV
 
       - name: Gate release candidate English readiness
@@ -52,7 +53,7 @@ jobs:
         run: |
           dotnet restore .\SystemCockpit.slnx
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet build .\SystemCockpit.slnx -c Release --no-restore "-p:Version=$env:AETHER_VERSION" -p:AssemblyVersion=0.7.0.0 "-p:FileVersion=$env:AETHER_FILE_VERSION"
+          dotnet build .\SystemCockpit.slnx -c Release --no-restore "-p:Version=$env:AETHER_VERSION" "-p:AssemblyVersion=$env:AETHER_ASSEMBLY_VERSION" "-p:FileVersion=$env:AETHER_FILE_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run STA and management assertions

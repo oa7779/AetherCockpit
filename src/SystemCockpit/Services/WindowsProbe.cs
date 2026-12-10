@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Xml;
@@ -8,6 +9,8 @@ namespace SystemCockpit.Services;
 
 public sealed class WindowsProbe
 {
+    internal const int MaximumCapturedCharacters = 2_000_000;
+
     public async Task<ProbeReport> ReadAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -25,12 +28,13 @@ public sealed class WindowsProbe
                 StandardErrorEncoding = Encoding.UTF8
             }
         };
+        var script = ScriptFor(StorageDevicePolicy.ParseMode(CockpitSettings.Load().StorageMonitoringMode));
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-                     Convert.ToBase64String(Encoding.Unicode.GetBytes(Script)) })
+                     Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) })
             process.StartInfo.ArgumentList.Add(argument);
         if (!process.Start()) throw new InvalidOperationException("Windows-Abfrage konnte nicht starten.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
+        var stdout = ReadCapturedAsync(process.StandardOutput, cancellationToken);
+        var stderr = ReadCapturedAsync(process.StandardError, cancellationToken);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
         try
@@ -56,6 +60,25 @@ public sealed class WindowsProbe
             await process.WaitForExitAsync(CancellationToken.None);
             await Task.WhenAll(stdout, stderr);
         }
+    }
+
+    private static async Task<string> ReadCapturedAsync(StreamReader reader, CancellationToken cancellationToken)
+    {
+        var result = new StringBuilder();
+        var buffer = new char[2048];
+        while (result.Length < MaximumCapturedCharacters)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0) break;
+            var take = Math.Min(read, MaximumCapturedCharacters - result.Length);
+            result.Append(buffer, 0, take);
+            if (take < read)
+            {
+                result.AppendLine("[Ausgabe über 2 MB gekürzt]");
+                break;
+            }
+        }
+        return result.ToString();
     }
 
     public static string ReadErrorStream(string stream)
@@ -177,6 +200,18 @@ public sealed class WindowsProbe
             foreach ($disk in Get-PhysicalDisk) {
                 $state = if ([string]$disk.HealthStatus -eq 'Healthy') { 'ok' } elseif ([string]$disk.HealthStatus -eq 'Unknown') { 'unknown' } else { 'warning' }
                 $detail = '{0:N0} GB | {1} | Windows Storage Health' -f ($disk.Size / 1GB), $disk.MediaType
+                $storageMode='__AETHER_STORAGE_MODE__'
+                $bus=[int]$disk.BusType
+                $media=[int]$disk.MediaType
+                $name=[string]$disk.FriendlyName
+                $active=$storageMode -ne 'Disabled' -and $bus -in @(7,9,10,11,17) -and $media -in @(3,4,5) -and
+                    $name -notmatch '(?i)(CD|DVD|Blu[- ]?ray|Optical)'
+                if($storageMode -eq 'InternalMassStorageOnly' -and $bus -eq 7){$active=$false}
+                if (-not $active) {
+                    $detail += ' | Nur passive Inventarisierung; keine aktive Reliability-Abfrage'
+                    $disks += Item $disk.FriendlyName ([string]$disk.HealthStatus) $state $detail
+                    continue
+                }
                 try {
                     $r = $disk | Get-StorageReliabilityCounter
                     if ($null -ne $r.Temperature -and $r.Temperature -gt 0) { $detail += " | $($r.Temperature) C" }
@@ -236,4 +271,7 @@ public sealed class WindowsProbe
         }
         @{ Cpu = $cpu; Gpu = $gpu; Board = $board; Memory = $memory; Windows = $windows; Checks = @($checks); Disks = @($disks); Diagnostics = @($diagnostics) } | ConvertTo-Json -Depth 6 -Compress
         """;
+
+    internal static string ScriptFor(StorageMonitoringMode mode) =>
+        Script.Replace("__AETHER_STORAGE_MODE__", mode.ToString(), StringComparison.Ordinal);
 }

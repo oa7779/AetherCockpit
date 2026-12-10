@@ -29,11 +29,25 @@ public partial class IntelligenceFabricView : UserControl
     private readonly List<CompatibleInferenceProvider> _providers = [];
     private readonly AetherModelLifecycle _lifecycle = new();
     private readonly LocalOllamaRuntime _ollamaRuntime = new();
+    private readonly NemotronProductRuntime _nemotron = new();
+    private AetherV2ProductSemanticCheckResult? _semanticResult;
+    private Guid? _semanticInvestigationId;
+    private string? _semanticPreparationFailure;
+    private bool _semanticInProgress;
+    private static readonly FabricModel NemotronModel = new(
+        AetherV2ProductSemanticCheck.QualifiedModelId, "a0940f07fc24649639c421c637dd3759c6134819",
+        "Nemotron 3 Nano", "Q4_K_M", "NVIDIA Nemotron Open Model License",
+        new Uri("https://huggingface.co/ggml-org/NVIDIA-Nemotron-3-Nano-30B-A3B-GGUF"),
+        AetherV2ProductSemanticCheck.QualifiedModelDigest, ["en", "de"], 8192,
+        24L << 30, 10L << 30, FabricTrust.OperatorApproved, true, true, true, "llama.cpp b12631");
     private string? _preferredModel;
     private string? _automaticModelBeingPrepared;
     private bool? _statusView;
-    private string _automaticModelStatus =
-        "Lokale KI muss eingerichtet werden. Regelbasierter Fallback ist verfügbar.";
+    private const string NoLocalModelStatus =
+        "Lokale KI nicht verfügbar. Dieses Programmpaket enthält kein Sprachmodell. " +
+        "Manuelle Systemfunktionen bleiben verfügbar; KI-gestützte Analyse erfordert " +
+        "einen unterstützten lokalen KI-Provider. Regelbasierte Analyse ist verfügbar.";
+    private string _automaticModelStatus = NoLocalModelStatus;
     private AetherInferenceScheduler? _scheduler;
     private AetherResourceGovernor? _governor;
     private AetherEvidenceStore? _store;
@@ -48,9 +62,19 @@ public partial class IntelligenceFabricView : UserControl
     private PlatformJob? _job;
     private PlatformStore? _platform;
     private Task _pending = Task.CompletedTask;
+    private Task _speechPending = Task.CompletedTask;
     internal Task PendingOperation => _pending;
+    internal Task PendingSpeech => _speechPending;
+    internal Func<IAetherGermanSpeechOutput> SpeechOutputFactory { get; set; } =
+        () => new AetherWindowsGermanSpeechOutput();
+    internal FabricInvestigation? LastInvestigationForAcceptance => _investigation;
     private CancellationTokenSource? _stop;
+    private CancellationTokenSource? _speechStop;
+    private bool _speakingAnswer;
+    private CockpitModel? _speechModel;
+    private readonly DispatcherTimer _speechMeterTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private bool _busy, _closing, _refreshingModelChoice, _catalogLoaded;
+    private bool _restartRendererWasReady;
     internal Func<CancellationToken, Task<LiveSample>>? RefreshHardwareSample { get; set; }
     internal Func<FabricHardware, CancellationToken, Task<FabricHardware>>? RefreshGpuOverride { get; set; }
     internal event Action<string>? DiagnosticNavigationRequested;
@@ -60,7 +84,44 @@ public partial class IntelligenceFabricView : UserControl
     private AetherModelCatalogDocument? _installedCatalog;
     private FabricRunDiagnostics? _runDiagnostics;
     private FabricRunDiagnostics? _lastRunDiagnostics;
+    internal bool IsBusy => Volatile.Read(ref _busy) || Volatile.Read(ref _closing);
+    internal async Task ApplyPerformanceModeAsync(bool active, CancellationToken token)
+    {
+        if (!active || IsBusy || _closing) return;
+        await LocalOllamaRuntime.StopOwnedAsync().WaitAsync(token);
+        Status.Text = "Leistungsmodus: ungenutzte AETHER-eigene Phi-Runtime beendet. Benutzer-Ollama blieb unverändert.";
+    }
+
+    internal async Task<AetherActionCheck> PrepareForWindowsRestartAsync(CancellationToken token)
+    {
+        if (IsBusy)
+            return new(false, "AETHER hat eine laufende Analyse; Neustartvorbereitung wurde blockiert.");
+        _restartRendererWasReady = _nemotron.State == NemotronRuntimeState.Ready && _nemotron.IsReady;
+        StopSpeech();
+        await _speechPending.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(true);
+        if (IsBusy)
+            return new(false, "Eine AETHER-Analyse wurde während der Neustartvorbereitung gestartet.");
+        if (_nemotron.State is NemotronRuntimeState.Ready or NemotronRuntimeState.Error)
+            await _nemotron.StopAsync().ConfigureAwait(true);
+        if (_nemotron.State is not (NemotronRuntimeState.Stopped or NemotronRuntimeState.Error))
+            return new(false, "Der Semantic Renderer konnte nicht kontrolliert beendet werden.");
+        return new(true, "Laufende AETHER-Analyse ausgeschlossen; TTS beendet; Semantic Renderer kontrolliert gestoppt.");
+    }
+
+    internal async Task RestoreAfterCancelledWindowsRestartAsync(CancellationToken token)
+    {
+        if (!_restartRendererWasReady) return;
+        _restartRendererWasReady = false;
+        if (_nemotron.State != NemotronRuntimeState.Stopped || IsBusy)
+            throw new InvalidOperationException("Der Semantic Renderer konnte nach Abbruch nicht sicher wiederhergestellt werden.");
+        _pending = StartNemotronAsync();
+        await _pending.WaitAsync(TimeSpan.FromMinutes(2), token).ConfigureAwait(true);
+        if (!_nemotron.IsReady)
+            throw new InvalidOperationException("Der zuvor bereite Semantic Renderer wurde nicht wiederhergestellt.");
+    }
     private readonly DispatcherTimer _snapshotStatusTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly DispatcherTimer _semanticAcceptedTimer = new() { Interval = TimeSpan.FromMilliseconds(850) };
+    private bool _semanticAcceptedPulseComplete;
     private sealed record ModeRow(string Text, FabricMode Value);
     private sealed record ModelRow(string Text, string? Id);
     private sealed record ModelOverviewRow(string Name, string Status, string Role, string Provider,
@@ -75,14 +136,28 @@ public partial class IntelligenceFabricView : UserControl
     {
         _importTrace = importTrace;
         InitializeComponent();
+        _nemotron.Changed += NemotronStateChanged;
+        DataContextChanged += (_, _) => UpdateNemotronUi();
+        _speechMeterTimer.Tick += (_, _) => UpdateSpeechMeter();
+        _semanticAcceptedTimer.Tick += (_, _) =>
+        {
+            _semanticAcceptedTimer.Stop();
+            _semanticAcceptedPulseComplete = true;
+            if (DataContext is CockpitModel model &&
+                model.PresenceState == AetherPresenceState.SemanticAccepted)
+                model.PresenceState = _nemotron.IsReady
+                    ? AetherPresenceState.NemotronReady : AetherPresenceState.NemotronError;
+        };
         _snapshotStatusTimer.Tick += (_, _) =>
         {
             RefreshSnapshotStatus();
+            UpdateNemotronUi();
             if (!_busy && _investigation is { Assistant.RealModel: true } result)
                 PresentInvestigation(result, _statusView);
         };
         _snapshotStatusTimer.Start();
         RefreshSnapshotStatus();
+        UpdateNemotronUi();
         Modes.ItemsSource = new[] { new ModeRow("Nur lokal", FabricMode.LocalOnly), new("Ausgeglichen", FabricMode.Balanced),
             new("Interaktiv", FabricMode.Interactive), new("Qualität", FabricMode.Quality), new("Geschwindigkeit", FabricMode.Speed),
             new("Hintergrund", FabricMode.Background), new("Nur CPU", FabricMode.CpuOnly), new("Ausgeschaltet", FabricMode.Disabled) };
@@ -90,6 +165,7 @@ public partial class IntelligenceFabricView : UserControl
         RefreshModelChoice("constructor");
         UpdateStatus();
         NoEvidenceText.Visibility = Visibility.Visible;
+        ModelFallbackNotice.Visibility = Visibility.Collapsed;
         StorageStatusText.Visibility = Visibility.Collapsed;
         AgentText.Text = string.Join("\n\n", new AetherAgentRegistry().Agents.Select(a => a.Id + ": " + a.Purpose)) +
             "\n\nRegelbasierte Agenten im modelllosen Pfad; keine behaupteten unabhängigen Modellurteile.";
@@ -102,7 +178,7 @@ public partial class IntelligenceFabricView : UserControl
             "Der normale Betrieb nutzt ausschließlich den lokalen versionierten AETHER-Modellkatalog und die Setup-Konfiguration; vorhandene qualifizierte Modelle werden bei Bedarf geladen, fehlende Modelle nicht heruntergeladen. " +
             "Manueller Manifestimport und Expertenaktionen befinden sich im eingeklappten Entwicklermodus. Der erhöhte Cockpitprozess lädt keine nativen Modellbibliotheken. " +
             "Trainierte semantische ONNX-Embeddings sind nicht erworben; die lokale Suche verwendet ausdrücklich lexikalische Hashvektoren und Stichwörter.\n\n" +
-            "Chattexte werden nicht dauerhaft gespeichert. Ergebnisse, Quellen und Audit bleiben lokal verschlüsselt. Wissensimporte sind sensibel, " +
+            "Chattexte werden nicht dauerhaft als Chatverlauf gespeichert. Die jüngsten 64 verschlüsselten Untersuchungsergebnisse werden lokal begrenzt beibehalten; Quellen und Audit bleiben getrennt. Wissensimporte sind sensibel, " +
             "quellengebunden und 30 Tage gültig. Geheimnisähnliche Inhalte werden zurückgewiesen. Keine externe Telemetrie oder Cloudfallbacks.\n\n" +
             "Clientzeitlimits und Speicherprüfungen sind keine harte Betriebssystemquote für einen separat betriebenen Modellserver. " +
             "Kein automatisches Entladen gemeinsam genutzter Servermodelle. CPU-admin-05 und Custom-admin-02 bleiben manuelle Aufgaben.\n\n" +
@@ -201,17 +277,27 @@ public partial class IntelligenceFabricView : UserControl
             return;
         }
         SetOperationState(true, showProgress);
+        SetActivity(AetherActivityState.Thinking);
         _stop = new();
         var succeeded = false;
-        try { Status.Text = "Lokal · Wird ausgeführt."; await work(_stop.Token); Refresh();
+        try { Status.Text = "AETHER analysiert den aktuellen Systemzustand …"; await work(_stop.Token); Refresh();
             succeeded = true;
+            SetActivity(AetherActivityState.Completed);
             if (operation != "other") TraceState("operation-success-" + operation); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or
             JsonException or OperationCanceledException or System.Security.Cryptography.CryptographicException or System.ComponentModel.Win32Exception or FormatException or HttpRequestException or NotSupportedException or
             FabricContractException or FabricResourceException)
         { Trace.TraceError("AETHER Intelligence: {0}", ex);
+            SetActivity(ex is OperationCanceledException ? AetherActivityState.Warning : AetherActivityState.Failed);
             Status.Text = ex is OperationCanceledException && _stop?.IsCancellationRequested == true
-                ? "Untersuchung abgebrochen." : "Nicht bestätigt: " + ex.Message;
+                ? "Untersuchung abgebrochen."
+                : ex is LocalOllamaRuntimeException or HttpRequestException or System.ComponentModel.Win32Exception
+                    ? "Lokale KI ist nicht erreichbar. Erneut versuchen oder unter Technische Details den Runtime- und Storestatus prüfen."
+                    : ex is FabricResourceException
+                        ? "Die aktuelle Systemmessung ist für eine sichere KI-Antwort nicht verfügbar. Erneut versuchen."
+                        : ex is InvalidDataException or ArgumentException
+                            ? "Eingabe oder Modellvertrag nicht bestätigt: " + ex.Message
+                        : "Die Antwort konnte nicht bestätigt werden. Es wurden keine Systemänderungen vorgenommen.";
             try { Refresh(); }
             catch (Exception refreshError) when (refreshError is IOException or InvalidOperationException or UnauthorizedAccessException or
                 JsonException or System.Security.Cryptography.CryptographicException)
@@ -232,30 +318,62 @@ public partial class IntelligenceFabricView : UserControl
         DeveloperMode.IsEnabled = !active;
         AdvancedModelManagement.IsEnabled = !active;
         CancelButton.IsEnabled = active;
+        UpdateNemotronUi();
         OperationProgressPanel.Visibility = active && showProgress ? Visibility.Visible : Visibility.Collapsed;
         if (active && showProgress) SetProgressPhase(FabricProgressPhase.Preparing);
     }
 
+    private void SetActivity(AetherActivityState state)
+    {
+        ActivityVisual.State = state;
+        if (DataContext is CockpitModel model)
+        {
+            model.ActivityState = state;
+            if (state == AetherActivityState.Warning) model.PresenceState = AetherPresenceState.Warning;
+            else if (state == AetherActivityState.Failed) model.PresenceState = AetherPresenceState.Error;
+        }
+    }
+
     internal void SetProgressPhase(FabricProgressPhase phase)
     {
+        if (_semanticInProgress) return;
+        if (DataContext is CockpitModel model)
+            model.PresenceState = phase switch
+            {
+                FabricProgressPhase.LoadingModel or FabricProgressPhase.PreparingModel => AetherPresenceState.Loading,
+                FabricProgressPhase.AnalyzingLocally => AetherPresenceState.SemanticRendering,
+                _ => AetherPresenceState.Analyzing
+            };
+        SetActivity(phase switch
+        {
+            FabricProgressPhase.ReadingSystemData => AetherActivityState.ReadingData,
+            FabricProgressPhase.CollectingEvidence => AetherActivityState.InspectingSystem,
+            FabricProgressPhase.RetrievingEvidence => AetherActivityState.SearchingKnowledge,
+            FabricProgressPhase.CheckingHardware => AetherActivityState.ScanningHardware,
+            FabricProgressPhase.CheckingRuntime => AetherActivityState.InspectingSystem,
+            FabricProgressPhase.LoadingModel or FabricProgressPhase.PreparingModel => AetherActivityState.StartingService,
+            FabricProgressPhase.RunningDeterministicRules => AetherActivityState.Diagnosing,
+            FabricProgressPhase.ValidatingProposal or FabricProgressPhase.ValidatingAnswer => AetherActivityState.Verifying,
+            _ => AetherActivityState.Thinking
+        });
         var loadingId = _automaticModelBeingPrepared ?? _preferredModel;
         var loadingModel = loadingId is null ? null :
             _models.Entries.SingleOrDefault(entry => entry.Model.Id == loadingId).Model;
         OperationPhase.Text = phase switch
         {
-            FabricProgressPhase.Preparing => "Bereitet Untersuchung vor.",
-            FabricProgressPhase.ReadingSystemData => "Systemdaten werden gelesen.",
-            FabricProgressPhase.CollectingEvidence => "Belege werden zusammengestellt.",
-            FabricProgressPhase.RetrievingEvidence => "Belege werden gesucht.",
+            FabricProgressPhase.Preparing => "AETHER wertet den aktuellen Systemzustand aus …",
+            FabricProgressPhase.ReadingSystemData => "AETHER liest die aktuellen Systemdaten …",
+            FabricProgressPhase.CollectingEvidence => "AETHER ordnet die vorhandenen Messwerte …",
+            FabricProgressPhase.RetrievingEvidence => "AETHER wählt passende Belege für Ihre Frage …",
             FabricProgressPhase.CheckingHardware => "Hardwareeignung wird geprüft.",
             FabricProgressPhase.CheckingRuntime => "Lokale Runtime und Modellintegrität werden geprüft.",
             FabricProgressPhase.LoadingModel => $"{(loadingModel is null ? "Lokales Modell" : ModelName(loadingModel))} wird geladen.",
             FabricProgressPhase.PreparingModel => "Lokale KI wird vorbereitet.",
-            FabricProgressPhase.AnalyzingLocally => "Analyse läuft.",
+            FabricProgressPhase.AnalyzingLocally => "AETHER formuliert die Antwort …",
             FabricProgressPhase.RunningDeterministicRules => "Regelbasierte Auswertung läuft.",
             FabricProgressPhase.ValidatingProposal => "Vorschlag wird geprüft.",
-            FabricProgressPhase.ValidatingAnswer => "Antwort wird geprüft.",
-            FabricProgressPhase.PreparingResult => "Ergebnis wird aufbereitet.",
+            FabricProgressPhase.ValidatingAnswer => "AETHER prüft die Antwort gegen die Systembelege …",
+            FabricProgressPhase.PreparingResult => "Die verständliche Antwort wird angezeigt …",
             _ => throw new ArgumentOutOfRangeException(nameof(phase))
         };
     }
@@ -332,13 +450,19 @@ public partial class IntelligenceFabricView : UserControl
         _installedCatalog = catalog;
         foreach (var entry in _models.AutomaticEntries) _lifecycle.Registered(entry.Model);
         _automaticModelStatus = catalog.Models.IsEmpty
-            ? "Lokale KI muss eingerichtet werden. Der AETHER-Katalog enthält kein freigegebenes Modell; regelbasierter Fallback ist verfügbar."
+            ? NoLocalModelStatus
             : "AETHER-Katalog geladen. Die lokale Modellbereitschaft wird vor der Untersuchung geprüft.";
         RefreshModelChoice("catalog-loaded");
     }
     private async void InvestigateClicked(object sender, RoutedEventArgs e)
     {
-        var input = Question.Text;
+        var input = Question.Text.Trim();
+        if (input.Length == 0)
+        {
+            Status.Text = "Bitte eine Frage eingeben.";
+            Question.Focus();
+            return;
+        }
         var progress = new Progress<FabricProgressPhase>(SetProgressPhase);
         _pending = Operate(async token =>
         {
@@ -350,6 +474,261 @@ public partial class IntelligenceFabricView : UserControl
         UpdateRunDiagnosticUi();
     }
 
+    private void StartNemotronClicked(object sender, RoutedEventArgs e) => StartNemotron();
+    private void StopNemotronClicked(object sender, RoutedEventArgs e) => StopNemotron();
+
+    internal void StartNemotron()
+    {
+        if (_busy || _closing) return;
+        _pending = StartNemotronAsync();
+    }
+
+    private async Task StartNemotronAsync()
+    {
+        SetOperationState(true);
+        _stop = new CancellationTokenSource();
+        try
+        {
+            EnsureWorkspaceLoaded();
+            await _nemotron.StartAsync(_stop.Token);
+            Status.Text = "Nemotron bereit. Die lokale Semantikprüfung kann für geeignete Systemfragen verwendet werden.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+            ArgumentException or JsonException or System.Security.Cryptography.CryptographicException or
+            System.ComponentModel.Win32Exception or HttpRequestException or TimeoutException or OperationCanceledException or
+            NotSupportedException)
+        {
+            Trace.TraceError("Nemotron Produktstart: {0}", ex);
+            var persistence = "";
+            try
+            {
+                Required(_store).Save("runtime", new Guid("04a585b2-056b-4c65-99b1-5d4ce4af9111"), new
+                {
+                    At = DateTimeOffset.UtcNow, Error = _nemotron.Error ?? ex.Message,
+                    ProcessId = _nemotron.LastProcessId, ExitCode = _nemotron.LastExitCode,
+                    ListenerRemoved = _nemotron.ListenerRemoved, Readiness = false,
+                    ServerLog = _nemotron.Log
+                });
+            }
+            catch (Exception saveError) when (saveError is IOException or UnauthorizedAccessException or
+                InvalidOperationException or System.Security.Cryptography.CryptographicException)
+            {
+                Trace.TraceError("Nemotron-Fehlerdiagnose konnte nicht gespeichert werden: {0}", saveError);
+                persistence = " Die Fehlerdiagnose konnte nicht gespeichert werden: " + saveError.Message;
+            }
+            Status.Text = "Nemotron konnte nicht gestartet werden: " + (_nemotron.Error ?? ex.Message) +
+                " Die sichere lokale Analyse bleibt verfügbar." + persistence;
+        }
+        finally
+        {
+            _stop.Dispose();
+            _stop = null;
+            SetOperationState(false);
+            UpdateNemotronUi();
+        }
+    }
+
+    internal void StopNemotron()
+    {
+        if (_busy || _closing) return;
+        _pending = StopNemotronAsync();
+    }
+
+    private async Task StopNemotronAsync()
+    {
+        SetOperationState(true);
+        try
+        {
+            await _nemotron.StopAsync();
+            Status.Text = "Nemotron wurde beendet. Die sichere lokale Analyse bleibt verfügbar.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or
+            System.ComponentModel.Win32Exception or TimeoutException)
+        {
+            Trace.TraceError("Nemotron Produktcleanup: {0}", ex);
+            Status.Text = "Nemotron konnte nicht vollständig beendet werden: " + ex.Message;
+        }
+        finally { SetOperationState(false); UpdateNemotronUi(); }
+    }
+
+    private void NemotronStateChanged()
+    {
+        if (Dispatcher.HasShutdownStarted) return;
+        if (Dispatcher.CheckAccess()) UpdateNemotronUi();
+        else Dispatcher.BeginInvoke(UpdateNemotronUi);
+    }
+
+    private void UpdateNemotronUi()
+    {
+        var state = _nemotron.State;
+        var ready = state == NemotronRuntimeState.Ready && _nemotron.IsReady;
+        var lost = state == NemotronRuntimeState.Ready && !ready;
+        var present = NemotronProductRuntime.ModelPresent;
+        StartNemotronButton.IsEnabled = !_busy && !_closing && present &&
+            state is NemotronRuntimeState.Stopped or NemotronRuntimeState.Error;
+        StopNemotronButton.IsEnabled = !_busy && !_closing &&
+            state is NemotronRuntimeState.Ready or NemotronRuntimeState.Error;
+        NemotronStatus.Text = lost ? "Nemotron: Listener nicht mehr kontrolliert." : state switch
+        {
+            NemotronRuntimeState.Stopped => present ? "Nemotron 30B-A3B: gestoppt" : "Nemotron 30B-A3B: Modell fehlt",
+            NemotronRuntimeState.Loading => "Nemotron wird geladen",
+            NemotronRuntimeState.Ready => $"Nemotron bereit · PID {_nemotron.ProcessId} · localhost:{NemotronProductRuntime.Port}",
+            NemotronRuntimeState.Stopping => "Nemotron wird beendet",
+            NemotronRuntimeState.Error => "Nemotron-Fehler: " + _nemotron.Error,
+            _ => throw new ArgumentOutOfRangeException()
+        };
+        if (DataContext is not CockpitModel model) return;
+        model.CanStartNemotron = StartNemotronButton.IsEnabled;
+        model.CanStopNemotron = StopNemotronButton.IsEnabled;
+        model.PresenceRuntime = NemotronStatus.Text;
+        if (ready || state is NemotronRuntimeState.Loading or NemotronRuntimeState.Stopping or NemotronRuntimeState.Error || lost)
+            model.PresenceModel = "Semantic Renderer · Nemotron 30B-A3B";
+        if (lost || state == NemotronRuntimeState.Error) model.PresenceState = AetherPresenceState.NemotronError;
+        else if (state == NemotronRuntimeState.Loading) model.PresenceState = AetherPresenceState.NemotronLoading;
+        else if (state == NemotronRuntimeState.Stopping) model.PresenceState = AetherPresenceState.Stopping;
+        else if (!_busy && ready)
+        {
+            var productPresentation = _semanticInvestigationId == _investigation?.Id
+                ? NemotronProductPresentation.From(_lastRunDiagnostics) : null;
+            var productState = productPresentation?.PresenceState;
+            if (productState == AetherPresenceState.SemanticAccepted && _semanticAcceptedPulseComplete)
+                productState = AetherPresenceState.NemotronReady;
+            model.PresenceState = productState ??
+                (_semanticResult is { SemanticPass: false } || _semanticPreparationFailure is not null
+                    ? AetherPresenceState.Fallback : AetherPresenceState.NemotronReady);
+        }
+        else if (!_busy && state == NemotronRuntimeState.Stopped &&
+                 model.PresenceState is AetherPresenceState.NemotronReady or AetherPresenceState.Stopping)
+            model.PresenceState = AetherPresenceState.Deterministic;
+    }
+
+    private void ReadAnswerClicked(object sender, RoutedEventArgs e)
+        => ReadCurrentAnswer();
+
+    internal void ReadCurrentAnswer()
+    {
+        if (DataContext is not CockpitModel model || !model.Settings.LocalGermanSpeechEnabled)
+        {
+            Status.Text = "Lokale Sprachausgabe ist deaktiviert. Aktivieren Sie sie in den AETHER-Einstellungen.";
+            return;
+        }
+        var answer = SummaryText.Text;
+        if (_investigation is null || string.IsNullOrWhiteSpace(answer))
+        {
+            Status.Text = "Für diese Untersuchung liegt noch keine sichtbare Antwort zum Vorlesen vor.";
+            return;
+        }
+        if (_speakingAnswer) return;
+
+        StartVisibleAnswerSpeech(model, answer);
+    }
+
+    internal void StartVisibleAnswerSpeech(CockpitModel model, string answer)
+    {
+        if (_speakingAnswer || _closing) return;
+        _speakingAnswer = true;
+        ReadAnswerButton.SetCurrentValue(UIElement.IsEnabledProperty, false);
+        StopSpeechButton.IsEnabled = true;
+        var speechStop = new CancellationTokenSource();
+        _speechStop = speechStop;
+        model.SpeechBusy = true;
+        _speechPending = ReadVisibleAnswerAsync(model, answer, speechStop);
+    }
+
+    private void StopSpeechClicked(object sender, RoutedEventArgs e) => StopSpeech();
+
+    internal void StopSpeech()
+    {
+        _speechStop?.Cancel();
+        if (_speechModel is { } model) EndSpeechVisual(model);
+    }
+
+    private void StartSpeechVisual(CockpitModel model, CancellationTokenSource speechStop)
+    {
+        if (!ReferenceEquals(_speechStop, speechStop) || speechStop.IsCancellationRequested || _closing) return;
+        _speechModel = model;
+        model.SpeechPlaying = true;
+        model.SpeechMeterStatus = "Audiopegel wird ermittelt";
+        _speechMeterTimer.Start();
+    }
+
+    private void EndSpeechVisual(CockpitModel model)
+    {
+        _speechMeterTimer.Stop();
+        model.SpeechPlaying = false;
+        model.SpeechAudioLevel = 0;
+        model.SpeechMeterAvailable = false;
+        model.SpeechMeterStatus = "Inaktiv";
+        _speechModel = null;
+    }
+
+    private void UpdateSpeechMeter()
+    {
+        if (_speechModel is not { } model) return;
+        try
+        {
+            var peak = AudioTopology.ReadOwnPlaybackPeak();
+            model.SpeechMeterAvailable = peak.HasValue;
+            model.SpeechAudioLevel = peak ?? 0;
+            model.SpeechMeterStatus = peak.HasValue ? "AETHER-Audiositzung" : "Audiopegel nicht verfügbar";
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidCastException or InvalidOperationException)
+        {
+            _speechMeterTimer.Stop();
+            model.SpeechMeterAvailable = false;
+            model.SpeechAudioLevel = 0;
+            model.SpeechMeterStatus = "Audiopegel nicht verfügbar";
+            Trace.TraceWarning("AETHER Audiopegel nicht verfügbar: {0}", ex);
+        }
+    }
+
+    internal void FocusAssistant()
+    {
+        Areas.SelectedIndex = 0;
+        Dispatcher.BeginInvoke(() => { if (IsVisible && !_closing) Question.Focus(); },
+            DispatcherPriority.Input);
+    }
+
+    internal void ShowModelStatus() => Areas.SelectedIndex = 2;
+
+    private async Task ReadVisibleAnswerAsync(CockpitModel model, string answer,
+        CancellationTokenSource speechStop)
+    {
+        try
+        {
+            using var output = SpeechOutputFactory();
+            output.Started += (_, _) =>
+            {
+                if (Dispatcher.CheckAccess()) StartSpeechVisual(model, speechStop);
+                else if (!Dispatcher.HasShutdownStarted)
+                    Dispatcher.BeginInvoke(() => StartSpeechVisual(model, speechStop));
+            };
+            await new AetherLocalSpeechController(output)
+                .SpeakVisibleAnswerAsync(model.Settings.LocalGermanSpeechEnabled, answer, speechStop.Token);
+            Status.Text = "Die sichtbare Antwort wurde lokal mit einer deutschen Windows-Stimme vorgelesen.";
+        }
+        catch (OperationCanceledException) when (speechStop.IsCancellationRequested)
+        {
+            Status.Text = "Lokale Sprachausgabe beendet.";
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or
+            ArgumentException or IOException or System.ComponentModel.Win32Exception or
+            System.Runtime.InteropServices.COMException)
+        {
+            Trace.TraceError("AETHER lokale Sprachausgabe: {0}", ex);
+            Status.Text = "Lokale deutsche Sprachausgabe nicht verfügbar: " + ex.Message;
+        }
+        finally
+        {
+            EndSpeechVisual(model);
+            _speechStop = null;
+            speechStop.Dispose();
+            _speakingAnswer = false;
+            StopSpeechButton.IsEnabled = false;
+            model.SpeechBusy = false;
+        }
+    }
+
     private async Task<FabricInvestigation> RunDiagnosedInvestigationAsync(string input, CancellationToken token,
         IProgress<FabricProgressPhase> progress)
     {
@@ -359,6 +738,7 @@ public partial class IntelligenceFabricView : UserControl
         run.Stage = "InvestigationStarted";
         _runDiagnostics = run;
         _lastRunDiagnostics = run;
+        if (DataContext is CockpitModel model) model.PresenceState = AetherPresenceState.Analyzing;
         IntelligenceRunLog? log = null;
         try
         {
@@ -386,11 +766,99 @@ public partial class IntelligenceFabricView : UserControl
             });
             var role = AetherAgentRegistry.RoleFor(input);
             run.Update(d => d.RequestedModelRole = role.ToString());
-            var modelId = await PrepareAutomaticModelAsync(token, progress, role);
+            var useNemotron = _nemotron.IsReady;
+            run.Update(d =>
+            {
+                d.NemotronRuntimeStateAtRequest = _nemotron.State == NemotronRuntimeState.Ready && !useNemotron
+                    ? "ListenerLost" : _nemotron.State.ToString();
+                d.NemotronRuntimeState = d.NemotronRuntimeStateAtRequest;
+            });
+            var modelId = _nemotron.State == NemotronRuntimeState.Stopped
+                ? await PrepareAutomaticModelAsync(token, progress, role)
+                : AetherModelRegistry.Fallback.Id;
             var local = _targets.Single(t => !t.Simulated);
-            return await Task.Run(() => AetherAgentRegistry.IsSystemSummary(input)
+            var investigation = await Task.Run(() => AetherAgentRegistry.IsSystemSummary(input)
                 ? Required(_host).SummarizeAsync(input, local, FabricMode.LocalOnly, token, modelId, progress, run)
                 : Required(_host).InvestigateAsync(input, [local], FabricMode.LocalOnly, token, modelId, progress, run), token);
+            var kind = AetherAgentRegistry.ClassifyUserQuestion(input);
+            if (useNemotron && kind is (AetherAgentRegistry.UserQuestionKind.SystemStatus or
+                AetherAgentRegistry.UserQuestionKind.Performance or AetherAgentRegistry.UserQuestionKind.Memory or
+                AetherAgentRegistry.UserQuestionKind.Anomalies or AetherAgentRegistry.UserQuestionKind.ActionNeeded))
+            {
+                AetherV2PreparedAnswer prepared;
+                try { prepared = new AetherLocalAiV2().Prepare(input, investigation.Evidence, DateTimeOffset.UtcNow); }
+                catch (Exception ex) when (ex is ArgumentException or InvalidDataException or InvalidOperationException)
+                {
+                    Trace.TraceError("Nemotron-Antwortplan: {0}", ex);
+                    _semanticPreparationFailure = "Semantikprüfung nicht verfügbar: Der Antwortplan konnte nicht erstellt werden.";
+                    _semanticInvestigationId = investigation.Id;
+                    run.Update(d =>
+                    {
+                        d.NemotronRequestAttempts = 0;
+                        d.NemotronResponseReceived = false;
+                        d.NemotronSemanticFailure = "PreparationFailed";
+                        d.NemotronFallbackUsed = true;
+                    });
+                    return investigation;
+                }
+                var provider = new NemotronProductProvider(_nemotron.Client, NemotronProductRuntime.Endpoint, _nemotron.OwnsListener);
+                var checker = new AetherV2ProductSemanticCheck(provider, NemotronModel, Required(_store));
+                _semanticInProgress = true;
+                try
+                {
+                    if (DataContext is CockpitModel current) current.PresenceState = AetherPresenceState.Analyzing;
+                    _semanticResult = await checker.CheckAsync(investigation.Id, prepared, () =>
+                    {
+                        if (!Dispatcher.HasShutdownStarted)
+                            Dispatcher.Invoke(() =>
+                            {
+                                if (DataContext is CockpitModel model) model.PresenceState = AetherPresenceState.NemotronChecking;
+                                OperationPhase.Text = "Semantik wird geprüft.";
+                            });
+                    }, token);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+                    JsonException or System.Security.Cryptography.CryptographicException or TimeoutException)
+                {
+                    Trace.TraceError("Nemotron-Semantikprüfung: {0}", ex);
+                    _semanticResult = new(false, new AetherV2DeterministicRenderer().Render(prepared), null,
+                        "Semantikprüfung nicht verfügbar: " + ex.Message);
+                }
+                finally
+                {
+                    _semanticInProgress = false;
+                    run.Update(d =>
+                    {
+                        d.NemotronRequestAttempts = provider.RequestsSent;
+                        d.NemotronResponseReceived = provider.ResponseReceived;
+                        d.NemotronSemanticPass = _semanticResult?.SemanticPass;
+                        d.NemotronSemanticFailure = _semanticResult?.ProviderFailure ??
+                            (_semanticResult?.SemanticPass == false ? "SemanticValidationFailed" : null);
+                        d.RuntimeProcessId = _nemotron.ProcessId;
+                        d.NemotronRuntimeState = _nemotron.State == NemotronRuntimeState.Ready && !_nemotron.IsReady
+                            ? "ListenerLost" : _nemotron.State.ToString();
+                        d.NemotronFallbackUsed = _semanticResult?.SemanticPass != true;
+                    });
+                }
+                _semanticInvestigationId = investigation.Id;
+            }
+            else
+            {
+                if (!useNemotron && modelId == AetherModelRegistry.Fallback.Id)
+                    _semanticInvestigationId = investigation.Id;
+                run.Update(d =>
+                {
+                    d.NemotronRequestAttempts = 0;
+                    d.NemotronResponseReceived = false;
+                    d.NemotronSemanticPass = null;
+                    d.NemotronSemanticFailure = _nemotron.State is NemotronRuntimeState.Error or NemotronRuntimeState.Loading
+                        ? _nemotron.Error ?? _nemotron.State.ToString() : null;
+                    d.NemotronRuntimeState = _nemotron.State == NemotronRuntimeState.Ready && !_nemotron.IsReady
+                        ? "ListenerLost" : _nemotron.State.ToString();
+                    d.NemotronFallbackUsed = true;
+                });
+            }
+            return investigation;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -417,6 +885,9 @@ public partial class IntelligenceFabricView : UserControl
         finally
         {
             run.Stage = "InvestigationCompleted";
+            if (run.RuntimeCleanup.Result == "NotReached")
+                run.Update(d => d.RuntimeCleanup = FabricPhaseTiming.At(DateTimeOffset.UtcNow,
+                    d.RuntimeStartedByAether == true ? "RetainedForReuse" : "NotOwned"));
             try { log?.Write(run); }
             finally
             {
@@ -431,18 +902,25 @@ public partial class IntelligenceFabricView : UserControl
     {
         if (_lastRunDiagnostics is not { } run) return;
         RunDiagnosticText.Text = $"RunId: {run.RunId}\nModell: {run.SelectedModelId ?? "nicht ausgewählt"}\n" +
+            $"Nemotron-Requests: {run.NemotronRequestAttempts?.ToString() ?? "nicht gestartet"} · " +
+            $"Antwort empfangen: {run.NemotronResponseReceived?.ToString() ?? "nicht gestartet"} · " +
+            $"Semantik: {run.NemotronSemanticPass?.ToString() ?? "nicht geprüft"}\n" +
             $"Prozess: {run.ProcessId} · SID: {run.ProcessUserSid ?? "unbekannt"} · Elevated: {run.Elevated}\n" +
             $"LocalAppData: {run.LocalAppDataPath ?? "nicht verfügbar"}\n" +
             $"Primäres Diagnoseziel: {run.PrimaryDiagnosticPath ?? "nicht angelegt"}\n" +
             $"Diagnoseziel: {run.DiagnosticPath ?? "nicht angelegt"}\n" +
             $"Diagnoseschreibfehler: {run.DiagnosticWriteError ?? "keiner"}\n" +
-            $"Modellrolle: {run.RequestedModelRole ?? "nicht festgelegt"}\n" +
+            $"Anfrageklasse: {run.RecognizedIntent ?? "nicht klassifiziert"} · Anfragehash: {run.UserRequestHash ?? "nicht erzeugt"}\n" +
+            $"Intelligence-Modus: {run.IntelligenceMode ?? "nicht festgelegt"} · Modellrolle: {run.RequestedModelRole ?? "nicht festgelegt"}\n" +
+            $"Snapshot: {run.EvidenceSnapshotAt?.ToString("O") ?? "nicht erfasst"} · Belege: {run.EvidenceCount?.ToString() ?? "nicht erfasst"} · " +
+            $"Felder: {string.Join(", ", run.EvidenceFields ?? [])}\nKontext: {run.ContextCharacters?.ToString() ?? "nicht erfasst"} Zeichen · " +
+            $"sichtbare Antwort: {run.VisibleAnswerCharacters?.ToString() ?? "nicht erfasst"} Zeichen · brauchbar: {run.AnswerUseful?.ToString() ?? "nicht bewertet"}\n" +
             $"PromptVersion: {run.PromptVersion ?? "nicht gestartet"} · AnswerType: {run.AnswerType ?? "nicht gestartet"}\n" +
             $"Task: {run.InferenceTask ?? "nicht gestartet"}\nEXE: {run.ExecutablePath ?? "nicht verfügbar"}\n" +
             $"Katalogquelle: {run.CatalogSource ?? "nicht bestimmt"}\nStore: {run.StoreRoot ?? "nicht bestimmt"} · " +
             $"{run.ModelStore ?? "Modellstore nicht bestimmt"}\n" +
             $"Provider: {run.FinalProvider ?? run.IntendedProvider ?? "nicht verfügbar"}\nRealModel: {run.RealModel?.ToString() ?? "nicht bestätigt"}\n" +
-            $"FallbackReason: {run.FallbackReason ?? "kein Fallback"}\nCapability: {run.Capability ?? "nicht geprüft"}\n" +
+            $"FallbackReason: {run.FallbackReason ?? "kein Fallback"} · Fehlerklasse: {run.FailureCategory ?? "keine"}\nCapability: {run.Capability ?? "nicht geprüft"}\n" +
             $"Ollama: {run.OllamaEndpoint ?? "nicht verfügbar"}\n" +
             $"Runtime-Start: {run.RuntimeStartedAt?.ToString("O") ?? "nicht bestätigt"} · Store: {run.RuntimeModelStorePath ?? "nicht bestätigt"}\n" +
             $"Modell gefunden: {run.ModelFound?.ToString() ?? "nicht geprüft"}\n" +
@@ -464,7 +942,13 @@ public partial class IntelligenceFabricView : UserControl
     }
     private void ClearPreviousInvestigation()
     {
+        _semanticAcceptedTimer.Stop();
+        _semanticAcceptedPulseComplete = false;
         _investigation = null;
+        if (DataContext is CockpitModel model) model.HasVisibleAnswer = false;
+        _semanticResult = null;
+        _semanticInvestigationId = null;
+        _semanticPreparationFailure = null;
         _statusView = null;
         _plan = null;
         _job = null;
@@ -488,8 +972,7 @@ public partial class IntelligenceFabricView : UserControl
         var automaticEntries = _models.AutomaticEntries;
         if (automaticEntries.IsEmpty)
         {
-            _automaticModelStatus =
-                "Lokale KI muss eingerichtet werden. Keine freigegebene, hardwarequalifizierte Modellkonfiguration aus dem AETHER-Katalog vorhanden. Regelbasierter Fallback ist verfügbar.";
+            _automaticModelStatus = NoLocalModelStatus;
             return RecordAutomaticFallback(_catalogFailureReason ?? "CatalogEmpty", _automaticModelStatus);
         }
         CompatibleInferenceProvider? provider = null;
@@ -513,6 +996,7 @@ public partial class IntelligenceFabricView : UserControl
                 d.HardwareSnapshotAt = measured.At; d.TotalRamBytes = measured.TotalRamBytes;
                 d.AvailableRamBytes = measured.AvailableRamBytes; d.TotalVramBytes = measured.TotalVramBytes;
                 d.AvailableVramBytes = measured.AvailableVramBytes;
+                d.SystemCpuPercent = measured.CpuPercent; d.GpuPercent = measured.GpuPercent;
                 d.FreeModelStorageBytes = new DriveInfo(Path.GetPathRoot(AetherLocalAiStoreContract.ModelStorePath)!).AvailableFreeSpace;
                 d.CatalogModelId = _installedCatalog?.Models.FirstOrDefault(model => model.Model.Id == evaluatedModel.Id)?.Model.Id;
                 d.ModelStore = _installedCatalog?.Models.FirstOrDefault(model => model.Model.Id == evaluatedModel.Id)?.ModelStorePath;
@@ -572,13 +1056,16 @@ public partial class IntelligenceFabricView : UserControl
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or InvalidOperationException or
             UnauthorizedAccessException or FabricResourceException or NotSupportedException or OperationCanceledException or
-            LocalOllamaRuntimeException or System.ComponentModel.Win32Exception or JsonException)
+            FabricRuntimeTimeoutException or LocalOllamaRuntimeException or System.ComponentModel.Win32Exception or JsonException)
         {
             Trace.TraceWarning("AETHER Intelligence: automatische lokale Modellvorbereitung fehlgeschlagen: {0}", ex);
             _automaticModelStatus = "Lokale KI muss eingerichtet werden. Provider, Modellintegrität oder Hardwareeignung nicht bestätigt; regelbasierter Fallback ist verfügbar.";
             var inventory = provider?.LastInventory;
             var reason = ex switch
             {
+                FabricRuntimeTimeoutException => "RuntimeTimeout",
+                LocalOllamaRuntimeException when _runDiagnostics?.ListenerReady.Result == "Timeout" =>
+                    "RuntimeTimeout",
                 LocalOllamaRuntimeException runtime => runtime.Reason,
                 FabricResourceException => "HardwareRejected",
                 _ when selectedModel is not null &&
@@ -605,6 +1092,28 @@ public partial class IntelligenceFabricView : UserControl
                 });
             }
             _runDiagnostics?.Update(d => { d.ExceptionType = ex.GetType().FullName; d.ExceptionDetail = ex.Message; });
+            _runDiagnostics?.Update(d =>
+            {
+                if (ex is FabricRuntimeTimeoutException timeout)
+                    d.FailureCategory = timeout.Phase + "Timeout";
+                else if (d.RuntimeProcessStarted.Result == "Failed" || d.RuntimeStartRequested.Result == "Failed")
+                    d.FailureCategory = "RuntimeStartFailure";
+                else if (d.ListenerReady.Result == "Timeout")
+                    d.FailureCategory = "ListenerTimeout";
+                else if (d.ListenerReady.Result == "Failed")
+                    d.FailureCategory = "RuntimeCrash";
+                else if (d.ModelLoadRequested.Result == "TimedOutOrCancelled" ||
+                    d.ModelResident.Result == "TimedOutOrCancelled")
+                    d.FailureCategory = "ModelLoadTimeout";
+                else if (reason is "DigestMismatch" or "ModelMissing")
+                    d.FailureCategory = "DataIntegrityFailure";
+                else if (reason is "HardwareRejected" or "HardwareTimeout")
+                    d.FailureCategory = "ResourceBudget";
+                else if (reason is "EndpointUnavailable" or "RuntimeUnavailable")
+                    d.FailureCategory = "RuntimeUnavailable";
+                else if (reason == "RuntimeTimeout")
+                    d.FailureCategory = "RuntimeTimeout";
+            });
             return RecordAutomaticFallback(reason, ex.Message, ex.GetType().Name);
         }
     }
@@ -616,7 +1125,7 @@ public partial class IntelligenceFabricView : UserControl
         {
             "CatalogRejected" => "CatalogInvalid",
             "CatalogEmpty" => "ModelNotQualified",
-            "RuntimeTimeout" => "EndpointUnavailable",
+            "RuntimeTimeout" => "RuntimeTimeout",
             "HardwareTimeout" => "HardwareRejected",
             _ => reason
         }; });
@@ -624,6 +1133,123 @@ public partial class IntelligenceFabricView : UserControl
             PlatformJson.Hash(new { reason, detail, errorType }));
         return AetherModelRegistry.Fallback.Id;
     }
+
+    internal async Task<LocalOllamaRuntimeState?> InspectOwnedPhiRuntimeAsync(CancellationToken token)
+    {
+        if (IsBusy || _automaticModelBeingPrepared != "phi4-mini:3.8b" || !_catalogLoaded)
+            return null;
+        var entry = _models.Entries.SingleOrDefault(item => item.Model.Id == _automaticModelBeingPrepared);
+        if (entry.Model is null || entry.Provider is not CompatibleInferenceProvider { IsLoopback: true } ||
+            !_models.IsAutomatic(entry.Model.Id))
+            return null;
+        return await _ollamaRuntime.InspectOwnedAsync(entry.Model, token).ConfigureAwait(false);
+    }
+
+    internal async Task<GuardianRuntimeRecoveryResult> RecoverOwnedPhiRuntimeAsync(CancellationToken token)
+    {
+        if (IsBusy || _closing)
+            throw new InvalidOperationException("Eine laufende AETHER-Berechnung blockiert die Runtime-Wiederherstellung.");
+        if (_automaticModelBeingPrepared != "phi4-mini:3.8b" || !_catalogLoaded)
+            throw new InvalidOperationException("Kein kataloggebundener AETHER-Phi-Provider ist für die Wiederherstellung ausgewählt.");
+        var entry = _models.Entries.SingleOrDefault(item => item.Model.Id == _automaticModelBeingPrepared);
+        if (entry.Model is null ||
+            entry.Provider is not CompatibleInferenceProvider { IsLoopback: true } provider ||
+            !_models.IsAutomatic(entry.Model.Id))
+            throw new InvalidOperationException("Der ausgewählte Phi-Provider ist nicht als AETHER-eigene Loopback-Runtime freigegeben.");
+        var model = entry.Model;
+        var before = await _ollamaRuntime.InspectOwnedAsync(model, token).ConfigureAwait(false);
+        if (before is null || !before.CanRecover)
+            throw new InvalidOperationException(before?.Issue ??
+                "AETHER-Prozesshandle, Lease, Store oder Loopback-Endpunkt konnten nicht gemeinsam verifiziert werden.");
+        if (before.ProcessRunning)
+            throw new InvalidOperationException("Die AETHER-Phi-Runtime ist aktiv; ein Neustart wurde nicht ausgeführt.");
+        var governor = Required(_governor);
+        var endpoint = await _ollamaRuntime.EnsureAvailableAsync(provider, model, _runDiagnostics, token)
+            .ConfigureAwait(false);
+        if (endpoint != provider.Info.Endpoint)
+        {
+            var replacement = new CompatibleInferenceProvider(provider.Info.Id, FabricProviderKind.Ollama,
+                endpoint, runtimePolicy: provider.RuntimePolicy);
+            try { _models.ReplaceAutomaticProvider(model.Id, provider, replacement); }
+            catch { replacement.Dispose(); throw; }
+            _providers.Add(replacement);
+            provider = replacement;
+        }
+        await _lifecycle.EnsureReadyAsync(model, provider, governor, token,
+            diagnostics: _runDiagnostics ?? new FabricRunDiagnostics());
+        var version = await provider.ReadOllamaVersionAsync(token).ConfigureAwait(false);
+        await provider.CheckModelAsync(model, token).ConfigureAwait(false);
+        if (!await provider.IsLoadedAsync(model, token).ConfigureAwait(false) ||
+            _lifecycle.Status(model.Id).State != FabricModelLoadState.Ready)
+            throw new InvalidDataException("AETHER-Phi ist nach dem Runtime-Neustart nicht mit geprüftem Digest resident.");
+        var after = await _ollamaRuntime.InspectOwnedAsync(model, token).ConfigureAwait(false);
+        if (after is null || !after.ProcessRunning || !after.LeaseMatches || !after.ListenerMatches ||
+            !after.StoreVerified)
+            throw new InvalidDataException(after?.Issue ??
+                "AETHER-Runtime-Lease, Loopback-Listener oder Modellstore sind nach dem Neustart nicht bestätigt.");
+        return new(before.ProcessId, after.ProcessId, endpoint, version, model.Id, model.Digest,
+            _lifecycle.Status(model.Id).State.ToString(), true);
+    }
+
+    internal async Task<string> SummarizeGuardianCaseAsync(GuardianCase incident, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(incident);
+        if (_closing)
+            throw new InvalidOperationException("AETHER Intelligence wird beendet.");
+        var modelId = await PrepareAutomaticModelAsync(token,
+            role: FabricModelRole.FastAssistant).ConfigureAwait(false);
+        if (modelId == AetherModelRegistry.Fallback.Id)
+            throw new InvalidOperationException("Der freigegebene lokale KI-Dienst ist nicht bereit.");
+        var entry = _models.Entries.SingleOrDefault(item => item.Model.Id == modelId);
+        if (entry.Model is null || entry.Provider is not CompatibleInferenceProvider provider)
+            throw new InvalidOperationException("Der ausgewählte lokale KI-Provider ist nicht verfügbar.");
+        EnsureWorkspaceLoaded();
+        var facts = JsonSerializer.Serialize(new
+        {
+            State = incident.State.ToString(),
+            Severity = incident.Severity.ToString(),
+            Finding = incident.LastFinding,
+            Action = incident.Actions.LastOrDefault()?.Action.ToString() ?? "Keine Maßnahme",
+            ActionSucceeded = incident.Actions.LastOrDefault()?.Succeeded,
+            EffectConfirmed = !string.IsNullOrWhiteSpace(incident.Effect)
+        }, FabricJson.Options);
+        var request = new FabricRequest(1, Guid.NewGuid(), "guardian-summary", "de", facts,
+            AetherPromptRegistry.HashFor("guardian-summary", facts), entry.Model.Id,
+            Math.Min(8192, entry.Model.DeclaredContextTokens), 512, 60, DataClassification.Sensitive);
+        FabricResponse response;
+        try
+        {
+            response = await Required(_scheduler).RunAsync(entry.Model, provider, request,
+                FabricMode.LocalOnly, token).ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), token);
+            response = await Required(_scheduler).RunAsync(entry.Model, provider, request,
+                FabricMode.LocalOnly, token).ConfigureAwait(false);
+        }
+        var summary = JsonSerializer.Deserialize<GuardianSummaryResponse>(response.Json, FabricJson.Options)
+            ?? throw new InvalidDataException("Guardian-Phi-Antwort ist leer.");
+        var expectedStatus = incident.State == GuardianCaseState.AutomaticallyResolved &&
+            incident.Actions.LastOrDefault()?.Succeeded == true ? "recovered" : "needs-action";
+        if (summary.Schema != 1 || summary.Status != expectedStatus ||
+            summary.Summary is not { Length: >= 30 and <= 420 })
+            throw new FabricContractException("Guardian-Zusammenfassung",
+                "Die Phi-Zusammenfassung widerspricht Fallzustand oder Wirkung.", "status",
+                expectedStatus, summary.Status);
+        if (summary.Summary.Any(character => character is >= '0' and <= '9') ||
+            summary.Summary.Contains("http", StringComparison.OrdinalIgnoreCase) ||
+            summary.Summary.Contains("powershell", StringComparison.OrdinalIgnoreCase) ||
+            summary.Summary.Contains("PID", StringComparison.OrdinalIgnoreCase) ||
+            summary.Summary.Contains("Digest", StringComparison.OrdinalIgnoreCase) ||
+            summary.Summary.Contains("Endpoint", StringComparison.OrdinalIgnoreCase))
+            throw new FabricContractException("Guardian-Zusammenfassung",
+                "Die Phi-Zusammenfassung enthält nicht freigegebene technische Kennungen.",
+                "summary", "beleggebundener Klartext", "technischer Wert");
+        return summary.Summary;
+    }
+
+    private sealed record GuardianSummaryResponse(int Schema, string Status, string Summary);
 
     private void TraceAutomaticLifecycle(FabricModel model, CompatibleInferenceProvider provider, string result)
     {
@@ -651,7 +1277,8 @@ public partial class IntelligenceFabricView : UserControl
     }
 
     internal async Task<FabricInvestigation> RunSelectedModelRetestAsync(Func<string, bool> confirm,
-        CancellationToken token, IProgress<FabricProgressPhase>? progress = null)
+        CancellationToken token, IProgress<FabricProgressPhase>? progress = null,
+        FabricRunDiagnostics? diagnostics = null)
     {
         EnsureWorkspaceLoaded();
         progress?.Report(FabricProgressPhase.PreparingModel);
@@ -659,7 +1286,8 @@ public partial class IntelligenceFabricView : UserControl
             throw new OperationCanceledException("Modellladen nicht bestätigt.", token);
         var local = _targets.Single(target => !target.Simulated);
         return await Task.Run(() => Required(_host).SummarizeAsync(
-            "Fasse den aktuellen AETHER-Systemstatus zusammen.", local, FabricMode.LocalOnly, token, _preferredModel, progress), token);
+            "Fasse den aktuellen AETHER-Systemstatus zusammen.", local, FabricMode.LocalOnly, token,
+            _preferredModel, progress, diagnostics), token);
     }
     private async void SystemStatusClicked(object sender, RoutedEventArgs e)
     {
@@ -828,7 +1456,7 @@ public partial class IntelligenceFabricView : UserControl
         var entries = _models.Entries;
         var visibleEntries = entries.Where(entry => entry.Model.Id == AetherModelRegistry.Fallback.Id ||
             _models.IsAutomatic(entry.Model.Id)).ToImmutableArray();
-        AutomaticModelStatus.Text = _automaticModelStatus;
+        AutomaticModelStatus.Text = NemotronStatus.Text + "\n" + _automaticModelStatus;
         var registeredFamilies = visibleEntries.Select(entry => entry.Model.Family).ToHashSet(StringComparer.OrdinalIgnoreCase);
         ModelRows.ItemsSource = visibleEntries.Select(entry =>
         {
@@ -871,54 +1499,91 @@ public partial class IntelligenceFabricView : UserControl
         var answer = result.Assistant;
         var measuredStatus = answer is { RealModel: true, AnswerValidated: true };
         var fastSummary = answer is { RealModel: true, AnswerValidated: true, DiagnosticReport: null };
-        var unvalidatedStatus = statusView == true && answer is { RealModel: true, AnswerValidated: false };
         var storageStatus = result.Evidence.FirstOrDefault(e => e.Field == "physicalStorageStatus");
         StorageStatusText.Visibility = storageStatus is not null &&
             storageStatus.Metadata.Availability != AetherOperations.DataAvailability.Available ? Visibility.Visible : Visibility.Collapsed;
         StorageStatusText.Text = "Physisches Storageinventar ist nicht verfügbar.";
-        FindingsPanel.Visibility = measuredStatus && !fastSummary || unvalidatedStatus ? Visibility.Collapsed : Visibility.Visible;
-        RecommendationsPanel.Visibility = measuredStatus && !fastSummary || unvalidatedStatus ? Visibility.Collapsed : Visibility.Visible;
+        var fallbackShown = answer is { RealModel: false } or { DeterministicFallback: true } or
+            { ModelAttempted: true, AnswerValidated: false };
+        if (DataContext is CockpitModel model)
+        {
+            model.PresenceSemanticStatus = "Semantikprüfung: nicht verfügbar";
+            model.PresenceAnswerSource = fallbackShown ? "Antwort formuliert: AETHER · sichere lokale Analyse" :
+                measuredStatus ? "Antwort formuliert: lokales Modell · geprüft" : "Antwort formuliert: nicht bestätigt";
+            model.PresenceModel = measuredStatus ? answer!.ModelId : "Nicht bestätigt";
+            model.PresenceState = fallbackShown
+                ? answer is { ModelAttempted: true } ? AetherPresenceState.Fallback : AetherPresenceState.Deterministic
+                : measuredStatus ? AetherPresenceState.Ready : AetherPresenceState.Warning;
+        }
+        ModelFallbackNotice.Visibility = fallbackShown
+            ? Visibility.Visible : Visibility.Collapsed;
+        ModelFallbackNotice.Text = answer is
+            { ModelAttempted: true, ModelInferenceSucceeded: true, AnswerValidated: false }
+                ? "AETHER hat die verfügbaren Systemdaten direkt ausgewertet, weil die lokale KI-Antwort den Belegvertrag nicht erfüllt hat."
+                : "AETHER hat die verfügbaren Systemdaten direkt ausgewertet, weil keine verwendbare lokale KI-Antwort vorlag.";
+        FindingsPanel.Visibility = measuredStatus && !fastSummary ? Visibility.Collapsed : Visibility.Visible;
+        RecommendationsPanel.Visibility = measuredStatus && !fastSummary ? Visibility.Collapsed : Visibility.Visible;
         if (measuredStatus)
         {
             PresentMeasuredStatus(result);
             if (fastSummary) PresentFastAssistant(answer!);
-            PresentDiagnosis(answer!.DiagnosticReport, result.Evidence);
+            else
+            {
+                PresentLimitations(answer!.Answer.Missing);
+                PresentDiagnosis(answer.DiagnosticReport, result.Evidence);
+            }
         }
         else
         {
             DiagnosisPanel.Visibility = Visibility.Collapsed;
-            if (unvalidatedStatus)
+            if (answer is { ModelAttempted: true, AnswerValidated: false } unvalidated)
             {
-                PresentMeasuredStatus(result);
+                PresentSafeAssistantFallback(unvalidated, result.Evidence);
             }
-            else if (answer is { ModelAttempted: true, AnswerValidated: false } unvalidated)
+            else if (answer is null)
             {
-                SummaryText.Text = AssistantAnswerHeading(unvalidated) +
-                    "\nRegelbasierte Beleganzeige anhand der aktuell verfügbaren Messwerte.";
+                SummaryText.Text = FormatNarrative(result.Explanation);
                 FindingsItems.ItemsSource = Array.Empty<FindingRow>();
-                ShowEvidence(result.Evidence.Where(e => e.Value is not null &&
-                    e.Metadata.Availability == AetherOperations.DataAvailability.Available));
                 RecommendationsItems.ItemsSource = Array.Empty<string>();
-            }
-            else
-            {
-                SummaryText.Text = answer is null ? FormatNarrative(result.Explanation) :
-                    AssistantAnswerHeading(answer) + "\n" + FormatNarrative(answer.Answer.Summary);
-                FindingsItems.ItemsSource = answer?.Answer.Findings.Where(f => answer.RealModel ||
-                    !f.Evidence.Any(id => result.Evidence.Any(e => e.Id == id &&
-                        (IsEventField(e.Field) || AetherToolBroker.IsPhysicalStorageField(e.Field) ||
-                         AetherToolBroker.IsVolumeField(e.Field))))).Select(f =>
-                {
-                    var evidence = answer.RealModel || f.Evidence.Length != 1 ? null :
-                        result.Evidence.FirstOrDefault(e => e.Id == f.Evidence[0]);
-                    var text = evidence?.Value is { } value
-                        ? $"{(evidence.Simulated ? "SIMULIERT · " : "")}{EvidenceTitle(evidence.Field)}: {EvidenceValue(evidence.Field, value, evidence.Unit)}"
-                        : FormatNarrative(f.Text);
-                    return new FindingRow(ProofText(f.Proof), text);
-                }).ToArray() ?? [];
+                PresentLimitations([]);
                 ShowEvidence(result.Evidence.Where(e => e.Value is not null &&
                     e.Metadata.Availability == AetherOperations.DataAvailability.Available));
-                RecommendationsItems.ItemsSource = answer?.Answer.Recommendations.Select(FormatNarrative).ToArray() ?? [];
+            }
+            else PresentUsefulAssistantAnswer(answer, result.Evidence);
+        }
+        var nemotronPresentation = _semanticInvestigationId == result.Id
+            ? NemotronProductPresentation.From(_lastRunDiagnostics) : null;
+        if (nemotronPresentation is { } productPresentation)
+        {
+            if (_semanticResult is { } semantic)
+                SummaryText.Text = semantic.ProductAnswer.VisibleText;
+            FindingsPanel.Visibility = Visibility.Collapsed;
+            RecommendationsPanel.Visibility = Visibility.Collapsed;
+            DiagnosisPanel.Visibility = Visibility.Collapsed;
+            ModelFallbackNotice.Visibility = productPresentation.StatusNotice is null
+                ? Visibility.Collapsed : Visibility.Visible;
+            ModelFallbackNotice.Text = productPresentation.StatusNotice ?? "";
+            if (DataContext is CockpitModel semanticModel)
+            {
+                semanticModel.PresenceSemanticStatus = productPresentation.SemanticStatus;
+                semanticModel.PresenceAnswerSource = productPresentation.AnswerSource;
+                semanticModel.PresenceModel = productPresentation.ModelStatus;
+                semanticModel.PresenceState = productPresentation.PresenceState;
+                _semanticAcceptedPulseComplete = false;
+                _semanticAcceptedTimer.Stop();
+                if (productPresentation.PresenceState == AetherPresenceState.SemanticAccepted)
+                    _semanticAcceptedTimer.Start();
+            }
+        }
+        else if (_semanticInvestigationId == result.Id && _semanticPreparationFailure is { } preparationFailure)
+        {
+            ModelFallbackNotice.Visibility = Visibility.Visible;
+            ModelFallbackNotice.Text = preparationFailure;
+            if (DataContext is CockpitModel semanticModel)
+            {
+                semanticModel.PresenceSemanticStatus = "Semantikprüfung: nicht verfügbar";
+                semanticModel.PresenceAnswerSource = "Antwort formuliert: AETHER · sichere lokale Analyse";
+                semanticModel.PresenceState = AetherPresenceState.Fallback;
             }
         }
         ActionsText.Text = result.Plan.Risk == 0
@@ -936,6 +1601,8 @@ public partial class IntelligenceFabricView : UserControl
                 $"{(e.Metadata.Availability == AetherOperations.DataAvailability.Available ? e.Value ?? "Nicht verfügbar" : "Nicht verfügbar")} · " +
                 $"{(e.Simulated ? "SIMULIERT · " : "")}{e.Metadata.Source} · {e.Metadata.Timestamp:O} · {e.Metadata.Availability}")) +
             "\n\nWissensquellen:\n" + string.Join("\n", result.Plan.Citations.Select(c => $"{c.SourceId} · v{c.Version} · {c.Digest}\n{c.Excerpt}"));
+        if (DataContext is CockpitModel presenceModel)
+            presenceModel.HasVisibleAnswer = !string.IsNullOrWhiteSpace(SummaryText.Text);
         UpdateStatus();
     }
 
@@ -1000,8 +1667,9 @@ public partial class IntelligenceFabricView : UserControl
         var evidence = result.Evidence.Where(e => AetherAnswerValidator.IsCurrentEvidence(e, now)).ToArray();
         if (evidence.Any(e => e.Field == "operatingSystemProductName"))
             evidence = evidence.Where(e => e.Field != "operatingSystem").ToArray();
-        SummaryText.Text = "Lokale KI wurde ausgeführt; ihre Antwort ist inhaltlich nicht verifiziert und steht in den technischen Details.\n" +
-            (evidence.Length == 0 ? "Es liegen keine aktuellen Messbelege vor." : "Die Untersuchung zeigt die aktuellen Messbelege.");
+        SummaryText.Text = evidence.Length == 0
+            ? "AETHER konnte den aktuellen Systemzustand nicht vollständig auswerten, weil die benötigten Messdaten nicht verfügbar sind."
+            : "Die aktuellen Systemdaten wurden ausgewertet.";
         FindingsItems.ItemsSource = Array.Empty<FindingRow>();
         RecommendationsItems.ItemsSource = Array.Empty<string>();
         ShowEvidence(evidence);
@@ -1009,17 +1677,68 @@ public partial class IntelligenceFabricView : UserControl
 
     private void PresentFastAssistant(FabricAssistantResult answer)
     {
-        SummaryText.Text = "Lokale KI wurde ausgeführt; Antwortvertrag und Belegzuordnung sind formal geprüft, " +
-            "der Inhalt ist inhaltlich nicht verifiziert. Anhand der angezeigten Belege prüfen.\n\n" +
-            FormatNarrative(answer.Answer.Summary);
+        PresentUsefulAssistantAnswer(answer, []);
+    }
+
+    private void PresentUsefulAssistantAnswer(FabricAssistantResult answer,
+        ImmutableArray<FabricEvidence> evidence)
+    {
+        SummaryText.Text = FormatNarrative(answer.Answer.Summary);
         FindingsItems.ItemsSource = answer.Answer.Findings
             .Select(finding => new FindingRow(ProofText(finding.Proof), FormatNarrative(finding.Text))).ToArray();
         RecommendationsItems.ItemsSource = answer.Answer.Recommendations.Select(FormatNarrative).ToArray();
+        PresentLimitations(answer.Answer.Missing);
+        if (!evidence.IsDefault && !evidence.IsEmpty)
+            ShowEvidence(evidence.Where(item => item.Value is not null &&
+                item.Metadata.Availability == AetherOperations.DataAvailability.Available));
+    }
+
+    private void PresentLimitations(ImmutableArray<string> limitations)
+    {
+        var rows = limitations.IsDefaultOrEmpty
+            ? []
+            : limitations.Select(FormatLimitation).ToArray();
+        LimitationsItems.ItemsSource = rows;
+        LimitationsPanel.Visibility = rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private string FormatLimitation(string limitation)
+    {
+        var separator = limitation.IndexOf(": ", StringComparison.Ordinal);
+        if (separator <= 0) return FormatNarrative(limitation);
+        var field = limitation[..separator];
+        var label = field switch
+        {
+            "cpuPercent" => "Aktuelle CPU-Auslastung",
+            "cpuCores" => "CPU-Kerndaten",
+            "logicalProcessors" => "Logische Prozessoren",
+            "gpuVramTotalBytes" => "Gesamter Grafikspeicher",
+            "gpuVramAvailableBytes" => "Verfügbarer Grafikspeicher",
+            "guardianLastSummary" => "Guardian-Fallübersicht",
+            "Einzelprozessdaten" => "Einzelprozessdaten",
+            "Datenträger-I/O" => "Datenträger-I/O",
+            "Windows-Ereignisabfrage" => "Windows-Ereignisabfrage",
+            "Windows-Ereignisbeobachtung" => "Windows-Ereignisbeobachtung",
+            "Passende aktuelle Zustandsmessungen" => "Passende aktuelle Zustandsmessungen",
+            _ => EvidenceTitle(field)
+        };
+        return FormatNarrative($"{label}: {limitation[(separator + 2)..]}");
+    }
+
+    private void PresentSafeAssistantFallback(FabricAssistantResult answer,
+        ImmutableArray<FabricEvidence> evidence)
+    {
+        var safe = answer.DeterministicFallback
+            ? answer.Answer
+            : AetherAnswerValidator.Deterministic("", evidence);
+        PresentUsefulAssistantAnswer(answer with { Answer = safe }, evidence);
     }
 
     private void ShowEvidence(IEnumerable<FabricEvidence> evidence)
     {
-        var current = evidence.ToArray();
+        var now = DateTimeOffset.UtcNow;
+        var current = evidence.Where(item =>
+            AetherAnswerValidator.IsCurrentEvidence(item, now)).ToArray();
         var volumeTargets = current.Where(e => AetherToolBroker.IsVolumeField(e.Field)).Select(e => e.TargetId).ToHashSet();
         var rows = current.Where(e => !IsEventField(e.Field) &&
             !(volumeTargets.Contains(e.TargetId) && e.Field is "freeBytes" or "volumeDriveLetter" or "volumeFileSystem" or
@@ -1087,6 +1806,14 @@ public partial class IntelligenceFabricView : UserControl
         }).ToList();
         foreach (var target in current.Where(e => IsEventField(e.Field)).GroupBy(e => e.TargetId))
         {
+            if (target.FirstOrDefault(e => e.Field == "windowsEventObservation") is { Value: { } observationJson } observationEvidence)
+            {
+                var observation = AetherToolBroker.ValidateWindowsEventObservation(observationJson);
+                rows.Add(new("Windows-Ereignisbeobachtung", observation.State,
+                    $"{(observationEvidence.Simulated ? "SIMULIERT · " : "")}" +
+                    $"{AetherToolBroker.DescribeWindowsEventObservation(observation)} · " +
+                    EvidenceContext("windowsEventObservation", observationEvidence.Metadata.Timestamp)));
+            }
             var groups = target.Where(e => AetherToolBroker.IsEventGroupField(e.Field)).ToArray();
             if (groups.Length > 0)
             {
@@ -1104,6 +1831,8 @@ public partial class IntelligenceFabricView : UserControl
                 }
                 continue;
             }
+            if (target.Any(e => e.Field == "windowsEventObservation"))
+                continue;
             string? Value(string field) => target.FirstOrDefault(e => e.Field == field)?.Value;
             var log = Value("eventLog");
             var provider = Value("eventProvider");
@@ -1132,20 +1861,68 @@ public partial class IntelligenceFabricView : UserControl
     }
 
     private static bool IsEventField(string field) => AetherToolBroker.IsEventGroupField(field) || field is
-        "systemErrors24h" or "maximumEventRepetitions24h" or "eventLog" or "eventProvider" or "eventId" or
+        "windowsEventObservation" or "systemErrors24h" or "maximumEventRepetitions24h" or "eventLog" or "eventProvider" or "eventId" or
         "eventLevel" or "eventCategory" or "eventCount" or "eventFirstSeen" or "eventLastSeen";
 
     private void UpdateStatus()
     {
         if (_busy) return;
+        if (_semanticInvestigationId == _investigation?.Id &&
+            NemotronProductPresentation.From(_lastRunDiagnostics) is { } nemotronPresentation)
+        {
+            Status.Text = nemotronPresentation.HeaderStatus;
+            SetupLocalAiButton.Visibility = !NemotronProductRuntime.ModelPresent && _catalogFailureReason is not null
+                ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
         var readiness = _host is null ? "Arbeitsbereich nicht geladen" :
             _investigation?.Assistant is { RealModel: true, AnswerValidated: true } ? "Modellantwort formal geprüft" :
             _investigation?.Assistant is { ModelAttempted: true, ModelInferenceSucceeded: true } attempted
                 ? $"{ModelDisplayName(attempted.AttemptedModelId)} ausgeführt · Antwort verworfen · Fallback" :
             _investigation?.Assistant is { ModelAttempted: true } ? "Modellanfrage fehlgeschlagen · Fallback" :
             _investigation?.Assistant is not null ? "Regelbasierter Fallback" : "Bereit";
-        Status.Text = $"Lokal · {readiness} · {_automaticModelStatus}";
+        Status.Text = readiness switch
+        {
+            "Modellantwort formal geprüft" =>
+                "Antwort aus aktuellen Systemdaten bereit.",
+            "Regelbasierter Fallback" =>
+                "Lokale KI war für diese Antwort nicht verfügbar. Die vorhandenen Systemdaten wurden trotzdem ausgewertet.",
+            _ when _catalogFailureReason is not null =>
+                "Lokale KI ist noch nicht eingerichtet. Wählen Sie „Lokale KI einrichten“ oder prüfen Sie die technischen Details.",
+            _ when readiness.Contains("Fallback", StringComparison.Ordinal) =>
+                "AETHER konnte die lokale KI-Antwort diesmal nicht vollständig erzeugen. " +
+                "Die verfügbaren Systemdaten wurden trotzdem ausgewertet.",
+            _ => $"Lokal bereit · {_automaticModelStatus}"
+        };
+        SetupLocalAiButton.Visibility = !NemotronProductRuntime.ModelPresent && _catalogFailureReason is not null
+            ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private void SetupLocalAiClicked(object sender, RoutedEventArgs e) => OpenLocalAiSetup();
+
+    internal void OpenLocalAiSetup()
+    {
+        var setup = LocalAiSetupPath(AppContext.BaseDirectory);
+        if (!File.Exists(setup))
+        {
+            Status.Text = "Lokale KI ist noch nicht eingerichtet. Der Einrichtungsassistent wurde nicht im Produktverzeichnis gefunden.";
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(setup) { UseShellExecute = true });
+            Status.Text = "Zentrale lokale Modellverwaltung geöffnet. Es wurde kein Modell ohne Auswahl und Zustimmung heruntergeladen.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+            System.ComponentModel.Win32Exception)
+        {
+            Trace.TraceError("AETHER Local-AI-Setup: {0}", ex);
+            Status.Text = "Der Einrichtungsassistent konnte nicht geöffnet werden. Technische Details finden Sie im AETHER-Protokoll.";
+        }
+    }
+
+    internal static string LocalAiSetupPath(string productDirectory) =>
+        Path.Combine(productDirectory, "AetherLocalAiSetup", "AetherLocalAiSetup.exe");
 
     private static string ModelName(FabricModel model) => model.Id == AetherModelRegistry.Fallback.Id
         ? "Regelbasiert" : model.Id.StartsWith("phi4-mini", StringComparison.OrdinalIgnoreCase)
@@ -1520,17 +2297,27 @@ public partial class IntelligenceFabricView : UserControl
     private void CancelClicked(object sender, RoutedEventArgs e) => _stop?.Cancel();
     public async Task ShutdownAsync()
     {
-        _closing = true; _stop?.Cancel();
+        _closing = true; _stop?.Cancel(); _speechStop?.Cancel();
         _snapshotStatusTimer.Stop();
-        try { await _pending; }
+        _semanticAcceptedTimer.Stop();
+        try { await Task.WhenAll(_pending, _speechPending); }
         finally
         {
-            try { await LocalOllamaRuntime.StopOwnedAsync(); }
+            try { await _nemotron.DisposeAsync(); }
             finally
             {
-                foreach (var provider in _providers) provider.Dispose();
-                try { _scheduler?.Dispose(); _scheduler = null; }
-                finally { _importTrace.Dispose(); }
+                try { await LocalOllamaRuntime.StopOwnedAsync(_lastRunDiagnostics); }
+                finally
+                {
+                    if (_lastRunDiagnostics is { DiagnosticPath: { } path } diagnostics && File.Exists(path))
+                    {
+                        IntelligenceRunLog.AppendUpdate(path, diagnostics);
+                        UpdateRunDiagnosticUi();
+                    }
+                    foreach (var provider in _providers) provider.Dispose();
+                    try { _scheduler?.Dispose(); _scheduler = null; }
+                    finally { _importTrace.Dispose(); }
+                }
             }
         }
     }

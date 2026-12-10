@@ -16,21 +16,54 @@ namespace AetherLocalAiSetup;
 public partial class MainWindow : Window
 {
     private readonly CancellationTokenSource _stop = new();
-    private readonly AetherProductModel _phi = AetherProductModelCatalog.Current.Models.Single(model => model.ModelId == "phi4-mini:3.8b");
     private AetherProductModel? _selectedModel;
     private AetherSetupHardware? _hardware;
     private AetherLocalAiCapabilityResult? _capability;
     private CancellationTokenSource? _setupStop;
     private bool _busy;
+    private readonly bool _assessmentOnly;
+    private readonly bool _assessmentSilent;
+    private sealed record ModelChoiceRow(string Text, string ModelId, AetherProductModel Model);
 
-    public MainWindow()
+    public MainWindow() : this(
+        Environment.GetCommandLineArgs().Contains("--hardware-assessment", StringComparer.Ordinal),
+        Environment.GetCommandLineArgs().Contains("--hardware-assessment-silent", StringComparer.Ordinal))
     {
+    }
+
+    internal MainWindow(bool assessmentOnly, bool assessmentSilent)
+    {
+        _assessmentOnly = assessmentOnly || assessmentSilent;
+        _assessmentSilent = assessmentSilent;
         InitializeComponent();
+        if (_assessmentOnly)
+        {
+            if (Application.Current is App app) app.HardwareAssessmentMode = true;
+            Title = "AETHER Hardwarebewertung";
+            PageHeading.Text = "HARDWAREBEWERTUNG VOR DER INSTALLATION";
+            PageIntroduction.Text = "AETHER prüft die verfügbaren Ressourcen und die Eignung freigegebener Modelle. " +
+                "Diese Bewertung installiert nichts und führt keinen Lastbenchmark aus.";
+            ModelSelectionPanel.Visibility = Visibility.Collapsed;
+            SetupButton.Visibility = Visibility.Collapsed;
+            AssessmentPlan.Visibility = Visibility.Visible;
+            if (_assessmentSilent)
+            {
+                ShowInTaskbar = false;
+                ShowActivated = false;
+                Opacity = 0;
+            }
+        }
+        var catalogModels = AetherProductModelCatalog.Current.Models
+            .Where(model => model.QualificationStatus == AetherModelQualificationStatus.Qualified &&
+                model.ApprovedForAutomaticSelection).ToArray();
+        ModelChoice.ItemsSource = catalogModels.Select(model => new ModelChoiceRow(
+            $"{model.DisplayName} · {QualificationStatus(model)}", model.ModelId, model)).ToArray();
+        if (catalogModels.Length > 0) ModelChoice.SelectedValue = catalogModels[0].ModelId;
         VersionText.Text = "AETHER " + (typeof(App).Assembly.GetCustomAttributes(typeof(
             System.Reflection.AssemblyInformationalVersionAttribute), false)
             .Cast<System.Reflection.AssemblyInformationalVersionAttribute>()
             .Select(attribute => attribute.InformationalVersion.Split('+')[0])
-            .FirstOrDefault() ?? "0.7.0 Beta 55");
+            .FirstOrDefault() ?? "0.9.0 Beta 1");
         ModelStorePathText.Text = AetherLocalAiStoreContract.ModelStorePath;
         StoreConfigurationAccepted.Content =
             "Ich bestätige die Konfiguration des AETHER-Modellstores. " +
@@ -56,17 +89,27 @@ public partial class MainWindow : Window
         try
         {
             _hardware = await new AetherSetupHardwareProbe().ReadAsync(_stop.Token);
-            _capability = AetherSetupCapabilityGate.Evaluate(AetherProductModelCatalog.Current, _hardware);
-            CapabilityLabel.Text = _capability.Label;
-            CapabilityDetails.Text = string.Join(Environment.NewLine, _capability.Reasons);
+            RefreshSelectedModelCapability();
             HardwareFacts.Text = DescribeHardware(_hardware);
-            ModelQualification.Text = DescribeModel(_phi);
+            if (_assessmentOnly && _capability is not null)
+                AssessmentPlan.Text = DescribeInstallationPlan(_capability);
             UpdateSetupAvailability();
-            var inspectionModel = _selectedModel ?? _phi;
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            var runtime = await new OllamaSetupOperations().InspectRuntimeAsync(inspectionModel, timeout.Token);
-            RuntimeFacts.Text = DescribeRuntime(runtime, inspectionModel);
+            if (_assessmentOnly)
+            {
+                RuntimeFacts.Text = "Die Runtime wird nach der Installation gesondert geprüft.";
+                ProgressStatus.Text = "Bewertung abgeschlossen. Die Modelleignung wird vor der Einrichtung erneut geprüft.";
+                CompleteHardwareAssessment();
+                return;
+            }
+            if (_selectedModel is { } inspectionModel)
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                var runtime = await new OllamaSetupOperations().InspectRuntimeAsync(inspectionModel, timeout.Token);
+                RuntimeFacts.Text = DescribeRuntime(runtime, inspectionModel);
+            }
+            else
+                RuntimeFacts.Text = "Keine Modellinstallation möglich, bevor ein qualifiziertes Modell freigegeben ist.";
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
@@ -77,12 +120,22 @@ public partial class MainWindow : Window
         {
             _capability = new(AetherLocalAiCapability.LocalAiLimited, null,
                 ["Die System- oder Katalogprüfung konnte nicht abgeschlossen werden."]);
+            HardwareTierLabel.Text = "Tier 0 · Deterministisch";
             CapabilityLabel.Text = _capability.Label;
             CapabilityDetails.Text = "Die System- oder Katalogprüfung konnte nicht abgeschlossen werden: " + ex.Message;
             RuntimeFacts.Text = "Ollama-Kompatibilität konnte nicht bestätigt werden.";
             ProgressStatus.Text = "Lokale KI bleibt deaktiviert; AETHER kann weiterhin regelbasiert arbeiten.";
-            ShowError("Die Prüfung konnte nicht abgeschlossen werden. AETHER bleibt verfügbar. Prüfen Sie die Systeminformationen und starten Sie den Assistenten erneut.", ex);
+            ShowError(_assessmentOnly
+                ? "Die Hardwarebewertung ist fehlgeschlagen. Setup wird angehalten; prüfen Sie die technischen Details."
+                : "Die Prüfung konnte nicht abgeschlossen werden. AETHER bleibt verfügbar. Prüfen Sie die Systeminformationen und starten Sie den Assistenten erneut.", ex);
+            if (_assessmentSilent) Close();
         }
+    }
+
+    private void CompleteHardwareAssessment()
+    {
+        if (Application.Current is App app) app.HardwareAssessmentCompleted = true;
+        if (_assessmentSilent) Close();
     }
 
     private static string DescribeHardware(AetherSetupHardware hardware)
@@ -100,6 +153,71 @@ public partial class MainWindow : Window
             lines.AddRange(hardware.Gpus.Select(gpu =>
                 $"GPU: {gpu.Name} · dedizierter VRAM {FormatBytes(gpu.DedicatedVramBytes)} · verfügbar {FormatBytes(gpu.AvailableVramBytes)} · Treiber {gpu.DriverVersion ?? "nicht verfügbar"}"));
         return string.Join(Environment.NewLine, lines);
+    }
+
+    internal static string DescribeInstallationPlan(AetherLocalAiCapabilityResult capability)
+    {
+        var execution = capability.CanInstall && capability.ModelId is not null
+            ? $"Lokale KI ist für {capability.ModelId} freigegeben. Runtime und Modell werden erst nach ausdrücklicher Auswahl, Lizenzannahme und erneuter Integritäts-/Hardwareprüfung eingerichtet."
+            : "Kein freigegebenes lokales Modell erfüllt die gemessenen Voraussetzungen. AETHER läuft mit dem deterministischen Produktpfad.";
+        return "Installations- und Ausführungsplan:" + Environment.NewLine +
+            "• AETHER für Windows x64; .NET-Runtime ist im selbstenthaltenden Paket enthalten." + Environment.NewLine +
+            "• Bildschirmschoner und Zentralverwaltungs-Client bleiben separate Setup-Optionen." + Environment.NewLine +
+            "• Lokale KI nutzt nur das aktuell freigegebene Phi-4-Mini-Modell; Ollama wird nur im getrennten, bestätigten KI-Setup geprüft/eingerichtet." + Environment.NewLine +
+            "• Nicht freigegebene Modelle, Treiber und externe Frameworks werden nicht installiert." + Environment.NewLine +
+            "• " + execution;
+    }
+
+    private static string QualificationStatus(AetherProductModel model) => model.QualificationStatus switch
+    {
+        AetherModelQualificationStatus.Qualified => "qualifiziert",
+        AetherModelQualificationStatus.Pending => "ausstehend",
+        AetherModelQualificationStatus.Rejected => "nicht freigegeben",
+        _ => throw new ArgumentOutOfRangeException(nameof(model))
+    };
+
+    private void ModelChoice_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ModelChoice.SelectedItem is not ModelChoiceRow row) return;
+        _selectedModel = row.Model;
+        LicenseAccepted.IsChecked = false;
+        StoreConfigurationAccepted.IsChecked = false;
+        ModelQualification.Text = DescribeModel(row.Model);
+        LicenseAccepted.Content = $"Ich habe die {row.Model.LicenseName ?? "Modell"}-Lizenz gelesen und stimme ihr zu.";
+        LicenseLink.Inlines.Clear();
+        LicenseLink.Inlines.Add(new System.Windows.Documents.Run(
+            row.Model.LicenseTextUrl is null ? "Kein freigegebener Lizenzlink vorhanden" : "Lizenztext öffnen"));
+        LicenseLink.NavigateUri = row.Model.LicenseTextUrl;
+        LicenseLink.IsEnabled = row.Model.LicenseTextUrl is not null;
+        if (_hardware is not null)
+        {
+            RefreshSelectedModelCapability();
+            RuntimeFacts.Text = "Der Runtime- und Modellstatus wird vor der Einrichtung erneut geprüft.";
+        }
+        UpdateSetupAvailability();
+    }
+
+    private void RefreshSelectedModelCapability()
+    {
+        if (_hardware is null)
+            throw new InvalidOperationException("Hardware muss vor der Freigabe ausgewählt sein.");
+        var tier = AetherHardwareTiers.Evaluate(_hardware);
+        HardwareTierLabel.Text = $"{tier.Label} · Kapazitätseinstufung, keine Modellfreigabe";
+        if (_selectedModel is null)
+        {
+            _capability = AetherSetupCapabilityGate.Evaluate(AetherProductModelCatalog.Current, _hardware);
+            CapabilityLabel.Text = _capability.Label;
+            CapabilityDetails.Text = string.Join(Environment.NewLine, _capability.Reasons);
+            ModelQualification.Text = "Kein qualifiziertes, für AETHER freigegebenes Modell ist verfügbar.";
+            return;
+        }
+        var selectedCatalog = AetherProductModelCatalog.Current with
+        {
+            Models = [_selectedModel]
+        };
+        _capability = AetherSetupCapabilityGate.Evaluate(selectedCatalog, _hardware);
+        CapabilityLabel.Text = _capability.Label;
+        CapabilityDetails.Text = string.Join(Environment.NewLine, _capability.Reasons);
     }
 
     private static string DescribeModel(AetherProductModel model)
@@ -161,22 +279,24 @@ public partial class MainWindow : Window
 
     private void UpdateSetupAvailability()
     {
-        _selectedModel = _capability?.ModelId == _phi.ModelId ? _phi : null;
         var requirementsSatisfied = _selectedModel is
             { QualificationStatus: AetherModelQualificationStatus.Qualified, ApprovedForAutomaticSelection: true } &&
-            _capability?.CanInstall == true;
-        LicenseAccepted.IsEnabled = requirementsSatisfied && _phi.LicenseAcceptanceRequired;
-        StoreConfigurationAccepted.IsEnabled = requirementsSatisfied;
-        var licenseAccepted = !_phi.LicenseAcceptanceRequired || LicenseAccepted.IsChecked == true;
+            _capability?.CanInstall == true && _capability.ModelId == _selectedModel.ModelId;
+        ModelChoice.IsEnabled = !_busy;
+        LicenseAccepted.IsEnabled = !_busy && requirementsSatisfied && _selectedModel?.LicenseAcceptanceRequired == true;
+        StoreConfigurationAccepted.IsEnabled = !_busy && requirementsSatisfied;
+        var licenseAccepted = _selectedModel?.LicenseAcceptanceRequired != true || LicenseAccepted.IsChecked == true;
         SetupButton.IsEnabled = _busy || requirementsSatisfied &&
             licenseAccepted &&
             StoreConfigurationAccepted.IsChecked == true;
+        if (!_busy) SetupButton.Content = _selectedModel is null ? "Modell auswählen" : "Einrichten";
     }
 
     private void AcceptanceChanged(object sender, RoutedEventArgs e) => UpdateSetupAvailability();
 
     private async void SetupButton_OnClick(object sender, RoutedEventArgs e)
     {
+        if (_assessmentOnly) return;
         if (_busy)
         {
             _setupStop?.Cancel();
@@ -199,7 +319,7 @@ public partial class MainWindow : Window
             ProgressStatus.Text = "System wird geprüft …";
             var currentHardware = await new AetherSetupHardwareProbe().ReadAsync(operationStop.Token);
             _hardware = currentHardware;
-            _capability = AetherSetupCapabilityGate.Evaluate(AetherProductModelCatalog.Current, currentHardware);
+            RefreshSelectedModelCapability();
             CapabilityLabel.Text = _capability.Label;
             CapabilityDetails.Text = string.Join(Environment.NewLine, _capability.Reasons);
             HardwareFacts.Text = DescribeHardware(currentHardware);
@@ -224,7 +344,8 @@ public partial class MainWindow : Window
             CapabilityLabel.Text = "AETHER Intelligence ist bereit";
             CapabilityLabel.Foreground = (Brush)FindResource("Success");
             ResultAccent.Background = (Brush)FindResource("Success");
-            CapabilityDetails.Text = "Phi 4 Mini wurde für die lokale Verwendung durch AETHER eingerichtet und geprüft.";
+            CapabilityDetails.Text = "Das ausgewählte Modell wurde für die lokale Verwendung durch AETHER eingerichtet und geprüft.";
+            SuccessDetails.Text = $"{selectedModel.DisplayName} wurde für die lokale Verwendung durch AETHER eingerichtet und geprüft.";
             SuccessNotice.Visibility = Visibility.Visible;
         }
         catch (OperationCanceledException) when (operationStop.IsCancellationRequested)
@@ -249,7 +370,7 @@ public partial class MainWindow : Window
         {
             _busy = false;
             _setupStop = null;
-            SetupButton.Content = "Lokale KI einrichten";
+            SetupButton.Content = _selectedModel is null ? "Modell auswählen" : "Einrichten";
             SetupProgress.IsIndeterminate = false;
             SetupProgress.Visibility = Visibility.Collapsed;
             UpdateSetupAvailability();
