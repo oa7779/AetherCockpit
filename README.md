@@ -2,7 +2,20 @@
 
 ![AETHER-Logo](docs/images/aether-logo.png)
 
-**Eine Windows-Kommandozentrale für den eigenen Rechner.**
+**AETHER ist eine KI-gestützte Windows-Plattform zur Systemkontrolle, Diagnose,
+Wartung, Reparatur und zum Schutz einzelner und zentral verwalteter Systeme.**
+
+Windows verteilt relevante Informationen heute über Ereignisanzeige,
+Geräteverwaltung, Dienste, Aufgabenplanung, Hardwarewerkzeuge, Sensorprogramme,
+Netzwerkdiagnose und administrative Konsolen. AETHER führt die vorhandenen
+Beobachtungen in einer gemeinsamen Oberfläche zusammen und macht technische
+Zusammenhänge, Abweichungen und mögliche Maßnahmen nachvollziehbar.
+
+Die heutige Positionierung ist ausdrücklich ein Windows-Werkzeug: Modelle,
+lokale Laufzeiten und Provider sind technische Bestandteile. AETHER selbst
+bleibt die Produktplattform für Kontrolle und Administration.
+
+## Wie AETHER entstanden ist
 
 Meine Ausgangsfrage war ziemlich einfach:
 
@@ -13,17 +26,6 @@ passiert?
 Task-Manager, Geräte-Manager, Ereignisanzeige, Dienste, Aufgabenplanung,
 Systeminformationen, PowerShell, Herstellerprogramme und verschiedene
 Hardwarewerkzeuge zeigen jeweils nur einen Teil des Ganzen.
-
-AETHER ist mein Versuch, daraus ein zusammenhängendes Cockpit zu machen.
-Nicht jedes vorhandene Windows-Werkzeug ersetzen, sondern einen
-gemeinsamen Ausgangspunkt schaffen.
-
-![AETHER-Systemübersicht im Windows-Modern-Modus](docs/images/01-cockpit-modern-dark.png)
-
-*AETHER Cockpit mit Navigation, Hardwarezustand und Verwaltungsbereichen.
-Die Aufnahme stammt aus dem Beta-54-Prüfstand.*
-
-## Wie AETHER entstanden ist
 
 AETHER begann als Idee für ein Hardware- und Windows-Systemcockpit. Ich
 wollte aktuelle Hardware sehen, Temperaturen und Last verstehen, Prozesse
@@ -37,7 +39,9 @@ Funktion dieselbe Frage stellte:
 **Warum liegt diese Information eigentlich wieder in einem anderen
 Windows-Werkzeug?**
 
-AETHER ist an dieser Frage gewachsen.
+AETHER ist an dieser Frage gewachsen: vom gemeinsamen Ausgangspunkt für
+den eigenen Rechner hin zu einer Plattform mit lokaler Intelligence,
+Guardian, kontrollierter Wartung und optionaler Mehrrechnerverwaltung.
 
 ## Warum AETHER so aussieht
 
@@ -67,143 +71,171 @@ vorgestellt habe.
 **Im Grunde baue ich mit AETHER ein Stück der PC-Zukunft, die ich mir in
 den 90ern gewünscht hätte.**
 
-![Retro-Neon Mainboard, Tag](docs/images/09-mainboard-day.png)
+## Ziel
 
-*AETHER-Mainboard mit synthetischen Testdaten zur Darstellung der
-Hardwareoberfläche.*
+AETHER soll helfen, Zustände und Änderungen einzuordnen:
 
-## Was AETHER heute ist
+- Was passiert?
+- Seit wann passiert es?
+- Welche Komponenten sind betroffen?
+- Welche Ereignisse hängen möglicherweise zusammen?
+- Was ist durch technische Daten belegt?
+- Welche Abweichungen bestehen?
+- Welche Handlungsmöglichkeiten gibt es?
+- Welche Maßnahme ist zulässig?
+- Was wurde geändert?
+- Welche Wiederherstellungsoption besteht?
 
-AETHER ist inzwischen deutlich mehr als ein Hardwaremonitor. Die
-vorhandenen Bereiche bringen Informationen aus Windows und der Hardware
-in einer gemeinsamen Oberfläche zusammen.
+Der Nutzer erhält Beobachtungen und Vorschläge. Kritische oder privilegierte
+Änderungen werden nicht ungefragt ausgeführt.
 
-### System und Hardware
+Langfristig soll AETHER einen erheblichen Teil klassischer Aufgaben eines
+externen IT-Dienstleisters in mittelständischen Unternehmen technisch
+übernehmen beziehungsweise automatisieren können: kontinuierliche
+Überwachung, Ursachenanalyse, Diagnose, kontrollierte Wartung, Reparatur,
+Nachvollziehbarkeit und zentrale Verwaltung. Das ist das langfristige
+Zielbild, nicht die Behauptung, dass AETHER 0.9 einen externen
+IT-Dienstleister bereits vollständig ersetzen kann.
 
-- Systemübersicht mit verfügbaren CPU-, RAM-, GPU-, Datenträger- und
-  Netzwerkwerten
-- Mainboard- und Hardwareansichten
-- CPU, GPU, Speicher, Datenträger und vorhandene Sensoren
-- Prozesse und ausgewählte Leistungszusammenhänge
-- SMART- und NVMe-Befunde, soweit vom System verfügbar
+## Was heute verfügbar ist
 
-Nicht jede Hardware liefert dieselben Daten. Fehlende Sensoren bleiben
-nicht verfügbar; Herstellergrenzen und Temperaturgrenzen sind keine
-Messwerte.
+Die folgenden Abbildungen sind ältere Testaufnahmen und keine neu erzeugten
+0.9-Screenshots. Dargestellte Testwerte und Testgeräte sind synthetisch.
+
+### Systemübersicht und Hardware
+
+- CPU-, Arbeitsspeicher-, GPU-, Datenträger-, Netzwerk- und Prozessübersicht
+- Hardwaretopologie, Sensorwerte und SMART-/NVMe-Einordnungen soweit verfügbar
+- Anzeige von Zustandsänderungen, Ereignissen und technischen Befunden
+- getrennte Ansichten für Übersicht, Hardware, Ereignisse, Dienste und Diagnose
+
+Nicht jedes Gerät stellt alle Messwerte bereit. Fehlende Herstellerdaten oder
+Sensoren werden nicht als Messwerte erfunden.
+
+![AETHER-Systemübersicht im Testzustand](docs/images/01-cockpit-modern-dark.png)
+
+*Ältere Testansicht des Cockpits während der Initialisierung; Messwerte stehen
+in dieser Aufnahme noch nicht zur Verfügung.*
+
+![AETHER-Hardwareansicht mit synthetischem Mainboard](docs/images/09-mainboard-day.png)
+
+*Ältere Hardwareansicht mit synthetischen Testgeräten und ohne Live-Messwerte.*
 
 ### Windows-Diagnose und Verwaltung
 
-- Ereignisse, Geräte, Treiber, Dienste und Aufgaben
-- Autostart und ausgewählte Netzwerkzustände
-- Systemzustand und technische Hinweise
-- geführte Abläufe für vorhandene Verwaltungsaufgaben
-- historische Zustände und ausgewählte Baselines
-- Guardian als Entwicklungsbereich zur Beurteilung von Änderungen und
-  Systemabweichungen
+- Geräte-, Treiber-, Dienst-, Netzwerk- und Ereignisanalyse
+- Autostart-, Aufgaben-, Speicher- und ausgewählte Systemzustandsprüfungen
+- geführte Verwaltungsaktionen mit definierten Freigabe- und Berechtigungsgrenzen
+- technische Belege und Nachprüfungen vor und nach unterstützten Maßnahmen
 
-Analyse und Änderung bleiben getrennt. AETHER ändert Windows nicht ungefragt.
-Vor unterstützten Änderungen zeigt es Ziel und erwartete Wirkung.
+Analyse und Änderung sind getrennt. Unzulässige, unbekannte oder unvollständig
+belegte Maßnahmen werden blockiert oder für eine lokale Entscheidung angeboten.
 
-![Guardian](docs/images/06-guardian.png)
+![AETHER-Netzwerkansicht mit synthetischen Testdaten](docs/images/19-network.png)
 
-*Guardian mit synthetischen Testdaten zur Demonstration der Oberfläche.
-Guardian befindet sich weiterhin in Entwicklung.*
+*Ältere Testansicht der Netzwerkdiagnose mit synthetischen Paketdaten und
+Dokumentationsadressen.*
 
-![AETHER zentrale Systemverwaltung](docs/images/17-client-admin.png)
+### AETHER Intelligence
 
-*Zentrale Systemverwaltung und geführte Berechtigungsansicht. Aufnahme
-aus dem reproduzierbaren UI-Test.*
+AETHER Intelligence verbindet Systemdaten mit lokalen Analysepfaden. Die
+Intelligence erhält technische Beobachtungen, Hardware- und Windows-Zustände
+sowie den für die Analyse verfügbaren Kontext. Aussagen werden gegen Daten und
+einen festen Capability-Vertrag geprüft.
 
-![AETHER Diagnoseeinstellungen](docs/images/18-client-diagnostics.png)
+- technische Zusammenfassungen und Zustandsbewertungen
+- regelbasierte Antworten ohne geeignetes lokales Sprachmodell
+- lokale Provideranbindung statt einer zentralen Pflicht-Cloud
+- begrenzte Capability-Gates für Modell- und Aktionsfreigaben
+- lokale Benutzerfreigabe für sicherheitsrelevante Maßnahmen
 
-*Warn-, Sensor- und Diagnoseeinstellungen. Aufnahme aus dem
-reproduzierbaren UI-Test.*
+Ein Sprachmodell wird nicht als Beweis für technische Fakten behandelt. Ohne
+geeigneten lokalen Provider bleiben manuelle Cockpitfunktionen verfügbar;
+KI-Funktionen können eingeschränkt sein.
 
-![AETHER Netzwerkansicht](docs/images/19-network.png)
+### AETHER Guardian
 
-*Netzwerk- und Mitschnittansicht mit synthetischen Daten und sichtbaren
-Bestätigungsschranken.*
+Guardian beobachtet ausgewählte AETHER- und Systemzustände, bildet Fälle und
+pflegt einen kontrollierten Recovery-/Action-Vertrag. Dabei gelten festgelegte
+Risikostufen und Freigabebedingungen:
 
-## Zwei Darstellungsarten
+- Beobachtung und Diagnose
+- Anzeige vorgeschlagener Maßnahmen
+- reversible AETHER-eigene Recovery-Aktionen
+- Benutzerfreigabe für Systemänderungen
+- Elevation für privilegierte Maßnahmen
+- Audit und Nachprüfung
 
-Retro-Neon bleibt die sichtbare AETHER-Signatur. Daneben gibt es eine
-zurückhaltendere Windows-Modern-Darstellung.
+Guardian ist kein autonomer Zugriff auf beliebige Windows-Funktionen.
+Aktionskatalog, Berechtigung, Zustand und Wirkung werden getrennt geprüft.
 
-![AETHER Cockpit, Windows Modern hell](docs/images/02-cockpit-modern-light.png)
+![AETHER Guardian im ungeprüften Ausgangszustand](docs/images/06-guardian.png)
 
-*Windows Modern hell mit denselben Aufgabenbereichen und verständlicher
-Statusdarstellung.*
+*Ältere Guardian-Testansicht im ungeprüften Ausgangszustand.*
 
-![Retro-Neon Mainboard, Nacht](docs/images/10-mainboard-night.png)
+### Wartung, Reparatur und Lifecycle
 
-*AETHER-Mainboard in der Retro-Neon-Nachtdarstellung. Die Werte sind
-synthetische Testdaten.*
+- eigener Maintenance-Service und eigener Maintenance-Host
+- authentifizierter lokaler IPC-Verkehr
+- Programmdateimanifest mit Hash- und Längenprüfung
+- Startup Health vor einem Upgrade-Commit
+- kontrollierter Rollback bei Upgradefehlern
+- kontrollierte Service-, Host- und Lifecycle-Vorgänge
+- Auditfähige Systemmaßnahmen und separate Verifikation
 
-## Lokale Assistenz
+Die Wartungsfunktionen sind an den vorhandenen Identitäts-, Manifest- und
+Freigabevertrag gebunden. Sie sind keine generelle Möglichkeit, beliebige
+Systemänderungen ohne Berechtigung auszuführen.
 
-AETHER besitzt auch eine lokale Assistenzfunktion.
+## Einzelplatz
 
-Windows und die Hardware liefern die eigentlichen Daten. Phi 4 Mini hilft
-dabei, diese Daten verständlich zusammenzufassen und technische
-Zusammenhänge zu erklären. AETHER prüft die Aussagen anschließend wieder
-anhand der vorhandenen Systemdaten.
+Der installierte Einzelplatz stellt die vollständige lokale Oberfläche,
+Diensteinbindung und privilegierte Wartungsverträge bereit. Die Portable-Ausgabe
+läuft ohne Installation, besitzt aber keinen vollständigen Dienstumfang:
 
-**AETHER misst. Das Modell hilft beim Einordnen.**
+- Cockpit und manuelle Diagnosefunktionen bleiben verfügbar
+- lokale KI-Funktionen können providerabhängig eingeschränkt sein
+- keine Modellgewichte im Programmarchiv
+- Maintenance- und privilegierte Integrationsebenen entsprechen nicht einer
+  vollständig installierten Ausgabe
 
-![AETHER Intelligence](docs/images/04-aether-intelligence.png)
+Portable wird in einen eigenen Ordner entpackt. Setup-Dateien, DLLs und
+Begleitdateien müssen zusammenbleiben.
 
-*AETHER Intelligence mit lokalem Modellstatus, technischem Kontext und
-Systeminformationen.*
+Standalone ist der Standard. Eine separate AST-/ARIA-Integration ist optional,
+geschützt und auf ausdrücklich freigegebene read-only Statusabfragen begrenzt.
+Sie ist keine Shell- oder Fernadministrationsschnittstelle.
 
-![Technische Prüfung von AETHER Intelligence](docs/images/07-intelligence-evidence.png)
+## Vom Einzelplatz zum AETHER Server
 
-*Technische Belege, geprüfte Aussagen und Validierungsbereich von AETHER
-Intelligence.*
+AETHER Server ist die optionale zentrale Erweiterung für mehrere verwaltete
+Cockpits. Der Einzelplatz kann ohne Server betrieben werden.
 
-### Phi und Nemotron
+Aktuell unterstützt der Server nachweisbare Verwaltungsabläufe für:
 
-Phi 4 Mini ist für Beta 55 der geprüfte lokale Modellpfad. Nemotron wurde
-untersucht, aber nicht für den automatischen Beta-55-Pfad freigegeben.
+- einmalige Geräte-Einschreibung
+- manuelle Gerätefreigabe und Sperrung
+- Device-Tokens für freigegebene Cockpits
+- zentrale Geräte- und Zustandsübersicht
+- Aufnahme diagnostischer Reports
+- Aufnahme deduplizierter Health Cases
+- Seitenliste und Detailabruf von Reports
+- administratorgeschützte Verwaltungsendpunkte
+- begrenzte Aufbewahrungs- und Bereinigungsabläufe
 
-## AETHER Local AI Setup
+Der Server ist kein permanenter Clouddienst im Produkt. Die Kommunikation
+nutzt den vorhandenen lokalen beziehungsweise selbst betriebenen Managervertrag.
+Zentrale Darstellung ersetzt nicht die lokale Berechtigung und Freigabe des
+jeweiligen Cockpits.
 
-AETHER bringt einen eigenen Einrichtungsassistenten für die lokale
-Assistenz mit. Er prüft:
+![AETHER Server mit synthetischer Geräteflotte](docs/images/server-fleet-fixture-crop.png)
 
-- Hardware
-- vorhandene Ollama-Umgebung
-- AETHER-Modellspeicher
-- Phi 4 Mini
-- erforderliche Dateien
+*Ausschnitt einer älteren Server-Testaufnahme mit synthetischen Geräten.*
 
-Eine vorhandene Benutzer-Ollama-Installation bleibt unangetastet. AETHER
-verwendet für seinen eigenen Modellbetrieb einen getrennten Zustand.
+![AETHER Server mit Details eines synthetischen Geräts](docs/images/server-device-fixture-crop.png)
 
-![AETHER Local AI Setup](docs/images/05-local-ai-setup.png)
-
-*AETHER Local AI Setup für den qualifizierten Phi-4-Mini-Pfad.*
-
-Die Programmpakete enthalten keine Modelldateien. Die normale AETHER-Nutzung
-lädt weder Ollama noch Phi 4 Mini im Hintergrund herunter.
-
-## Optionaler AETHER Server
-
-AETHER Server ist die optionale Erweiterung für mehrere Rechner. Der
-einzelne Client funktioniert vollständig ohne Server.
-
-Der Server ist für eine Geräteübersicht, zentrale Zustände und vorhandene
-Verwaltungsfunktionen gedacht. In Beta 55 führt er keine serverseitige
-Modellinferenz aus.
-
-![AETHER Server – Flottenübersicht](docs/images/11-server-fleet.png)
-
-*AETHER Server mit synthetischen Testgeräten zur Demonstration der
-zentralen Verwaltung.*
-
-![AETHER Server – Gerätedetails](docs/images/12-server-device.png)
-
-*AETHER Server mit synthetischen Testgeräten zur Darstellung von
-Gerätedetails und zugehörigen Zuständen.*
+*Ausschnitt einer älteren Server-Testaufnahme mit synthetischem Gerät und
+synthetischem Diagnosebericht.*
 
 ## Wohin AETHER gehen soll
 
@@ -224,9 +256,10 @@ Zusammenhänge, Hardware- und Softwarehistorie, Baselines, relevante
 Abweichungen, nachvollziehbare Ursachenketten, kontrollierte
 Reparaturabläufe und die bessere Verwaltung mehrerer Systeme.
 
-Neue lokale Modelle kommen nur dann hinzu, wenn sie zuverlässig genug für
-einen klaren Produktpfad sind. Funktionen, die nur Ziel sind, werden nicht
-als bereits fertig dargestellt.
+Einige Bausteine dafür sind heute vorhanden; das weitergehende Zielbild
+ist damit nicht vollständig erreicht. Neue lokale Modelle kommen nur dann
+hinzu, wenn sie zuverlässig genug für einen klaren Produktpfad sind.
+Funktionen, die nur Ziel sind, werden nicht als bereits fertig dargestellt.
 
 AETHER soll den Rechner nicht ungefragt übernehmen. Es soll beobachten,
 zusammenführen, erklären und Möglichkeiten anbieten. Ändern darf es erst
@@ -246,55 +279,57 @@ Der erste Weg soll ins AETHER Cockpit führen, um beantworten zu können:
 
 **Genau dafür baue ich AETHER.**
 
-## AETHER 0.7.0 Beta 55
+## Grenzen
 
-Beta 55 ist der aktuelle öffentliche AETHER-Stand. Zusätzlich zum Beta-54-
-Produktumfang korrigiert er die erneute Einrichtung, wenn aus einer
-vorherigen sicheren Deinstallation nur Ollama-Metadaten erhalten blieben.
+AETHER repariert nicht jede Ursache automatisch. Es verhindert nicht sämtliche
+Ausfälle und ersetzt keine menschliche Administration. Windows, Hardware,
+Treiber, lokale Modelle und Berechtigungen können den verfügbaren Funktionsumfang
+einschränken.
 
-Die Builds sind unsigniert. Hardware- und Sensorabdeckung hängen vom
-jeweiligen Gerät, Treiber und Windows-System ab.
-
-## Download
-
-### Setup
-
-[AETHER-0.7.0-beta.55-Setup-win-x64.exe](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Setup-win-x64.exe)
-
-### Portable
-
-[AETHER-0.7.0-beta.55-Portable-win-x64.zip](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Portable-win-x64.zip)
-
-Das Archiv vollständig in einen eigenen Ordner entpacken. DLLs, Runtime
-und Begleitdateien bleiben zusammen.
-
-### Server
-
-[AETHER-0.7.0-beta.55-Server-win-x64.zip](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Server-win-x64.zip)
-
-Der Server ist für den Betrieb eines einzelnen PCs nicht erforderlich.
-
-- [Beta-55-Release](https://github.com/oa7779/AetherCockpit/releases/tag/v0.7.0-beta.55)
-- [SHA256SUMS.txt](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/SHA256SUMS.txt)
-
-Vor dem Start Herkunft und SHA-256-Prüfsumme kontrollieren. Schutzfunktionen
-wegen einer Warnung nicht deaktivieren.
+Die öffentliche 0.9-Beta ist keine Produktionsfreigabe und keine RC-Version.
+Die Windows-Binärdateien sind nicht code-signiert. Prüfsummen ersetzen keine
+öffentliche Signatur und müssen vor der Ausführung geprüft werden.
 
 ## Weitere Dokumentation
 
 - [Funktionsübersicht](docs/FEATURES.md)
 - [Installation](docs/INSTALLATION.md)
 - [Benutzerhandbuch](docs/USER-GUIDE.md)
-- [Hardware und Sensoren](docs/HARDWARE-SENSORS.md)
 - [AETHER Intelligence](docs/INTELLIGENCE-ARCHITECTURE.md)
 - [Lokale Modellinstallation](docs/INTELLIGENCE-MODEL-INSTALLATION.md)
-- [Systemverwaltung](docs/USER-GUIDE.md#verwaltung)
-- [Netzwerk und Mitschnitt](docs/NETWORK.md)
 - [Zentrale Verwaltung](docs/CENTRAL-MANAGEMENT.md)
+- [AST-/ARIA-Integration](docs/AST-ARIA-LOCAL-INTEGRATION.md)
 - [Sicherheit und Datenschutz](docs/SECURITY-AND-PRIVACY.md)
 - [Versionsgeschichte](CHANGELOG.md)
 
 ## Lizenz
 
 Lizenz- und Drittanbieterhinweise stehen in [LICENSE](LICENSE) und
-[THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES.md).
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Download
+
+Der öffentliche aktuelle Stand ist **AETHER 0.9.0 Beta 1**.
+
+### Setup
+
+[AETHER-0.9.0-beta.1-Setup-win-x64.exe](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Setup-win-x64.exe)
+
+### Portable
+
+[AETHER-0.9.0-beta.1-Portable-win-x64.zip](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Portable-win-x64.zip)
+
+Das Archiv vollständig entpacken. Intelligence kann ohne geeigneten lokalen
+Provider eingeschränkt sein. Manuelle Funktionen bleiben verfügbar.
+
+### Server
+
+[AETHER-0.9.0-beta.1-Server-win-x64.zip](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Server-win-x64.zip)
+
+Der Server ist für den Einzelplatzbetrieb nicht erforderlich.
+
+- [AETHER 0.9.0 Beta 1 – Release](https://github.com/oa7779/AetherCockpit/releases/tag/v0.9.0-beta.1)
+- [SHA256SUMS.txt](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/SHA256SUMS.txt)
+- [BETA-RELEASE-MANIFEST.json](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/BETA-RELEASE-MANIFEST.json)
+
+Vor dem Start Herkunft und SHA-256-Prüfsumme kontrollieren.

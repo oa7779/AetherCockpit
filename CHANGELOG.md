@@ -2,7 +2,16 @@
 
 Neueste Version zuerst. Fachanleitungen stehen in `docs`.
 
-## 0.7.0-beta.55 — aktueller Installations-Korrekturstand
+## 0.9.0-beta.1 — öffentliche Beta
+
+- Setup, Portable und optionaler Server mit SHA-256-Prüfsummen; die
+  Windows-Binärdateien sind nicht code-signiert.
+- Maintenance-Service mit authentifiziertem lokalem IPC, manifestgebundenen
+  Programmdateien und kontrollierter Update-Wiederherstellung.
+- Standalone bleibt Standard; AST/ARIA ist eine optionale, geschützte
+  Integration.
+
+## 0.7.0-beta.55 — Installations-Korrekturstand
 
 - Der Local-AI-Assistent akzeptiert nach einer Deinstallation erhaltene,
   eindeutig erkannte Ollama-Metadaten und richtet den AETHER-Herkunftsnachweis

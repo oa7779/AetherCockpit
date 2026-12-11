@@ -1,35 +1,36 @@
-# AETHER 0.7.0 Beta 55
+# AETHER 0.9.0 Beta 1
 
-Beta 55 ist der aktuelle öffentliche Referenzstand. Er übernimmt den real
-bestandenen Beta-54-Produktumfang und korrigiert die erneute Local-AI-
-Einrichtung nach einer sicheren Deinstallation.
+AETHER 0.9.0-beta.1 ist der aktuelle öffentliche Produktstand. Die öffentliche
+Vorabversion ergänzt das lokale Cockpit um einen eigenen Maintenance-Service,
+authentifiziertes IPC, manifestgebundene Programmdateien und Startup Health
+mit kontrolliertem Rollback.
 
 ## Schwerpunkte
 
-- deutscher, dunkler AETHER-Hauptinstaller mit eigenem Erscheinungsbild
-- erneute Einrichtung trotz bewusst erhaltener Ollama-Metadaten
-- kontrollierte Einrichtung des qualifizierten Phi-4-Mini-Pfads
-- Koexistenz mit einer vorhandenen Benutzer-Ollama-Installation
-- getrennte AETHER-Laufzeit und eigener lokaler Modellspeicher
-- sichere Deinstallation mit Schutz fremder oder nicht eindeutig
-  zuordenbarer Dateien
-- überarbeitete öffentliche Produktseite und aktueller Screenshotbestand
+- eigener Maintenance-Service und authentifizierter lokaler IPC-Verkehr
+- manifestgebundene Programmdateien und Startup Health
+- kontrollierter Upgrade-Commit und Rollback
+- lokale Intelligence mit freigegebenen lokalen Providerpfaden
+- Guardian mit Zuständen, Fällen und kontrollierten Recovery-Verträgen
+- optionaler mehrrechnerfähiger Manager-Server
+- aktuelle Portable-, Setup- und Serverartefakte
 
-## AETHER Local AI Setup
+## Lokale KI
 
-Das Setup prüft Hardware, vorhandene Ollama-Umgebung, AETHER-Modellspeicher
-und die erforderlichen Phi-Dateien. Eine vorhandene Benutzerinstallation
-bleibt unangetastet. Ein bereits vorhandener qualifizierter lokaler Bestand
-kann wiederverwendet werden; ansonsten zeigt AETHER den Erwerb und die
-Prüfung transparent an.
+Die Programmpakete enthalten keine Modellgewichte. AETHER kann mit einem
+geeigneten lokalen Provider genutzt werden; ohne Provider stehen die manuellen
+Cockpitfunktionen und der regelbasierte Antwortpfad weiterhin zur Verfügung.
+Weitere Modellqualifikationen werden nicht als heutige Produktfreigabe
+angezeigt.
 
 ## Download
 
-- [Setup](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Setup-win-x64.exe)
-- [Portable](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Portable-win-x64.zip)
-- [Server](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/AETHER-0.7.0-beta.55-Server-win-x64.zip)
-- [SHA256SUMS.txt](https://github.com/oa7779/AetherCockpit/releases/download/v0.7.0-beta.55/SHA256SUMS.txt)
-- [Beta-55-Release](https://github.com/oa7779/AetherCockpit/releases/tag/v0.7.0-beta.55)
+- [Setup](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Setup-win-x64.exe)
+- [Portable](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Portable-win-x64.zip)
+- [Server](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/AETHER-0.9.0-beta.1-Server-win-x64.zip)
+- [SHA256SUMS.txt](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/SHA256SUMS.txt)
+- [BETA-RELEASE-MANIFEST.json](https://github.com/oa7779/AetherCockpit/releases/download/v0.9.0-beta.1/BETA-RELEASE-MANIFEST.json)
+- [0.9-Beta-Release](https://github.com/oa7779/AetherCockpit/releases/tag/v0.9.0-beta.1)
 
 ## Hinweise
 
